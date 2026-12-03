@@ -1,0 +1,550 @@
+// ImageGL plugin entry point: implements imageplugin/plugin.h (ABI v2).
+//
+// The host loads this DLL through ivplugin-host. Every INVOKE maps an opcode +
+// fixed C config (imageplugin/configs.h) + buffers to the existing ImageGL C++
+// API. Buffer order is:
+//   FORMAT_CONVERT : [0]=input  [1]=output
+//   SCALE/RESTORE/DENOISE/DEBLUR/POSTPROCESS/WATERMARK : [0]=input [1]=output
+//   SDR2HDR        : [0]=input  [1]=output (packed RGB10 LE)
+//   HDR2SDR        : [0]=input  [1]=output (RGB24/RGBA8)
+
+// imageformat.h (vendored ImageViewLib core) relies on these being included
+// before it; include them explicitly so this translation unit is standalone.
+#include <map>
+#include <string>
+#include <vector>
+
+#include "imageplugin/configs.h"
+#include "imageplugin/plugin.h"
+
+#include "glbackend.h"
+#include "gldeblur.h"
+#include "gldenoise.h"
+#include "glformattrans.h"
+#include "glhdr2sdr.h"
+#include "glpostprocess.h"
+#include "glrestore.h"
+#include "glscale.h"
+#include "glsdr2hdr.h"
+#include "glwatermark.h"
+#include "imageformat.h"
+
+#include <cstdint>
+#include <cstring>
+
+namespace
+{
+    const IvpPluginInfo kInfo = {
+        sizeof(IvpPluginInfo),
+        IVP_PLUGIN_ABI_VERSION,
+        IVP_CAP_FORMAT_CONVERT | IVP_CAP_SCALE | IVP_CAP_DENOISE |
+            IVP_CAP_RESTORE | IVP_CAP_DEBLUR | IVP_CAP_POSTPROCESS |
+            IVP_CAP_WATERMARK | IVP_CAP_SDR2HDR | IVP_CAP_HDR2SDR,
+        0,
+        "imageviewer.gpu",
+        "1.0.0"
+    };
+
+    void SetError(IvpInvokeResponse* response, const char* text)
+    {
+        if (response == nullptr)
+            return;
+        if (text == nullptr)
+            text = "";
+        std::strncpy(response->error_text, text, IVP_MAX_ERROR_TEXT - 1);
+        response->error_text[IVP_MAX_ERROR_TEXT - 1] = '\0';
+    }
+
+    IvpStatus Fail(IvpInvokeResponse* response, IvpStatus status,
+        const char* text)
+    {
+        if (response != nullptr)
+            response->status = static_cast<uint32_t>(status);
+        SetError(response, text);
+        return status;
+    }
+
+    template <typename T>
+    bool ReadConfig(const IvpInvokeRequest* request, T& out)
+    {
+        if (request->config.data == nullptr ||
+            request->config.size < sizeof(T))
+            return false;
+        std::memcpy(&out, request->config.data, sizeof(T));
+        return true;
+    }
+
+    bool GetBuffers(const IvpInvokeRequest* request, const IvpBuffer*& in,
+        const IvpBuffer*& out)
+    {
+        if (request->buffer_count < 2 || request->buffers == nullptr)
+            return false;
+        in = &request->buffers[0];
+        out = &request->buffers[1];
+        return in->data != nullptr && out->data != nullptr;
+    }
+
+    int ToImgFormat(uint32_t format)
+    {
+        switch (format)
+        {
+        case IVP_FORMAT_RGBA8: return Format::IMAGE_FORMAT_RGBA;
+        case IVP_FORMAT_RGB8: return Format::IMAGE_FORMAT_RGB24;
+        case IVP_FORMAT_BGRA8: return Format::IMAGE_FORMAT_BGRA;
+        case IVP_FORMAT_BGR8: return Format::IMAGE_FORMAT_BGR24;
+        case IVP_FORMAT_GRAY8: return Format::IMAGE_FORMAT_Y8;
+        case IVP_FORMAT_GRAY16: return Format::IMAGE_FORMAT_Y16;
+        case IVP_FORMAT_NV12: return Format::IMAGE_FORMAT_NV12;
+        case IVP_FORMAT_NV21: return Format::IMAGE_FORMAT_NV21;
+        case IVP_FORMAT_I420: return Format::IMAGE_FORMAT_I420;
+        case IVP_FORMAT_YUY2: return Format::IMAGE_FORMAT_YUY2;
+        case IVP_FORMAT_P010: return Format::IMAGE_FORMAT_P010;
+        default: return Format::IMAGE_FORMAT_NONE;
+        }
+    }
+
+    const char* ScalePreset(int preset)
+    {
+        switch (preset)
+        {
+        case IVP_SCALE_PRESET_HQ_A: return "hq-a";
+        case IVP_SCALE_PRESET_HQ_B: return "hq-b";
+        case IVP_SCALE_PRESET_HQ_C: return "hq-c";
+        case IVP_SCALE_PRESET_HQ_D: return "hq-d";
+        case IVP_SCALE_PRESET_FAST_A: return "fast-a";
+        case IVP_SCALE_PRESET_FAST_B: return "fast-b";
+        case IVP_SCALE_PRESET_FAST_C: return "fast-c";
+        case IVP_SCALE_PRESET_FAST_D: return "fast-d";
+        default: return "off";
+        }
+    }
+
+    template <typename T>
+    const char* Chain(const T& config)
+    {
+        return config.chain[0] != '\0' ? config.chain : nullptr;
+    }
+
+    IvpStatus InvokeFormatConvert(const IvpInvokeRequest* request,
+        IvpInvokeResponse* response)
+    {
+        const IvpBuffer* in = nullptr;
+        const IvpBuffer* out = nullptr;
+        if (!GetBuffers(request, in, out))
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT, "missing buffers");
+        const int srcFormat = ToImgFormat(in->desc.format);
+        const int dstFormat = ToImgFormat(out->desc.format);
+        if (srcFormat == Format::IMAGE_FORMAT_NONE ||
+            dstFormat == Format::IMAGE_FORMAT_NONE)
+            return Fail(response, IVP_STATUS_UNSUPPORTED, "unsupported format");
+        if (ImageGL::GlFormatConvert(
+                static_cast<const unsigned char*>(in->data), srcFormat,
+                in->desc.width, in->desc.height,
+                static_cast<unsigned char*>(out->data), dstFormat) != 0)
+            return Fail(response, IVP_STATUS_BACKEND_ERROR,
+                ImageGL::GlFormatLastError());
+        return IVP_STATUS_OK;
+    }
+
+    IvpStatus InvokeScale(const IvpInvokeRequest* request,
+        IvpInvokeResponse* response)
+    {
+        IvpScaleConfig cfg{};
+        if (!ReadConfig(request, cfg))
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT, "missing config");
+        const IvpBuffer* in = nullptr;
+        const IvpBuffer* out = nullptr;
+        if (!GetBuffers(request, in, out))
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT, "missing buffers");
+
+        ImageGL::GlScaleConfig config = {};
+        config.struct_size = sizeof(config);
+        config.enabled = cfg.enabled;
+        config.preset = ScalePreset(cfg.preset);
+        config.chain = Chain(cfg);
+        config.backend = static_cast<ImageGL::GlGpuBackend>(cfg.backend);
+        config.allow_approximate = cfg.allow_approximate;
+        config.max_texture_mb = cfg.max_texture_mb;
+        config.debug_log = cfg.debug_log;
+        if (ImageGL::GlScaleConfigure(&config) != 0)
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT,
+                ImageGL::GlScaleLastError());
+        if (!ImageGL::GlScaleIsAvailable())
+            return Fail(response, IVP_STATUS_NOT_AVAILABLE,
+                ImageGL::GlScaleLastError());
+        if (ImageGL::GlScale(
+                static_cast<const unsigned char*>(in->data),
+                in->desc.width, in->desc.height,
+                static_cast<unsigned char*>(out->data),
+                out->desc.width, out->desc.height) != 0)
+            return Fail(response, IVP_STATUS_BACKEND_ERROR,
+                ImageGL::GlScaleLastError());
+        return IVP_STATUS_OK;
+    }
+
+    IvpStatus InvokeRestore(const IvpInvokeRequest* request,
+        IvpInvokeResponse* response)
+    {
+        IvpRestoreConfig cfg{};
+        if (!ReadConfig(request, cfg))
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT, "missing config");
+        const IvpBuffer* in = nullptr;
+        const IvpBuffer* out = nullptr;
+        if (!GetBuffers(request, in, out))
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT, "missing buffers");
+
+        ImageGL::GlRestoreConfig config = {};
+        config.struct_size = sizeof(config);
+        config.enabled = cfg.enabled;
+        config.mode = static_cast<ImageGL::GlRestoreMode>(cfg.mode);
+        config.chain = Chain(cfg);
+        config.backend = static_cast<ImageGL::GlGpuBackend>(cfg.backend);
+        config.max_texture_mb = cfg.max_texture_mb;
+        config.debug_log = cfg.debug_log;
+        if (ImageGL::GlRestoreConfigure(&config) != 0)
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT,
+                ImageGL::GlRestoreLastError());
+        if (!ImageGL::GlRestoreIsAvailable())
+            return Fail(response, IVP_STATUS_NOT_AVAILABLE,
+                ImageGL::GlRestoreLastError());
+        if (ImageGL::GlRestore(
+                static_cast<const unsigned char*>(in->data),
+                in->desc.width, in->desc.height,
+                static_cast<unsigned char*>(out->data)) != 0)
+            return Fail(response, IVP_STATUS_BACKEND_ERROR,
+                ImageGL::GlRestoreLastError());
+        return IVP_STATUS_OK;
+    }
+
+    IvpStatus InvokeDenoise(const IvpInvokeRequest* request,
+        IvpInvokeResponse* response)
+    {
+        IvpDenoiseConfig cfg{};
+        if (!ReadConfig(request, cfg))
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT, "missing config");
+        const IvpBuffer* in = nullptr;
+        const IvpBuffer* out = nullptr;
+        if (!GetBuffers(request, in, out))
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT, "missing buffers");
+
+        ImageGL::GlDenoiseConfig config = {};
+        config.struct_size = sizeof(config);
+        config.enabled = cfg.enabled;
+        config.mode = static_cast<ImageGL::GlDenoiseMode>(cfg.mode);
+        config.chain = Chain(cfg);
+        config.backend = static_cast<ImageGL::GlGpuBackend>(cfg.backend);
+        config.max_texture_mb = cfg.max_texture_mb;
+        config.debug_log = cfg.debug_log;
+        if (ImageGL::GlDenoiseConfigure(&config) != 0)
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT,
+                ImageGL::GlDenoiseLastError());
+        if (!ImageGL::GlDenoiseIsAvailable())
+            return Fail(response, IVP_STATUS_NOT_AVAILABLE,
+                ImageGL::GlDenoiseLastError());
+        if (ImageGL::GlDenoise(
+                static_cast<const unsigned char*>(in->data),
+                in->desc.width, in->desc.height,
+                static_cast<unsigned char*>(out->data)) != 0)
+            return Fail(response, IVP_STATUS_BACKEND_ERROR,
+                ImageGL::GlDenoiseLastError());
+        return IVP_STATUS_OK;
+    }
+
+    IvpStatus InvokeDeblur(const IvpInvokeRequest* request,
+        IvpInvokeResponse* response)
+    {
+        IvpDeblurConfig cfg{};
+        if (!ReadConfig(request, cfg))
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT, "missing config");
+        const IvpBuffer* in = nullptr;
+        const IvpBuffer* out = nullptr;
+        if (!GetBuffers(request, in, out))
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT, "missing buffers");
+
+        ImageGL::GlDeblurConfig config = {};
+        config.struct_size = sizeof(config);
+        config.enabled = cfg.enabled;
+        config.mode = static_cast<ImageGL::GlDeblurMode>(cfg.mode);
+        config.chain = Chain(cfg);
+        config.backend = static_cast<ImageGL::GlGpuBackend>(cfg.backend);
+        config.max_texture_mb = cfg.max_texture_mb;
+        config.debug_log = cfg.debug_log;
+        if (ImageGL::GlDeblurConfigure(&config) != 0)
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT,
+                ImageGL::GlDeblurLastError());
+        if (!ImageGL::GlDeblurIsAvailable())
+            return Fail(response, IVP_STATUS_NOT_AVAILABLE,
+                ImageGL::GlDeblurLastError());
+        if (ImageGL::GlDeblur(
+                static_cast<const unsigned char*>(in->data),
+                in->desc.width, in->desc.height,
+                static_cast<unsigned char*>(out->data)) != 0)
+            return Fail(response, IVP_STATUS_BACKEND_ERROR,
+                ImageGL::GlDeblurLastError());
+        return IVP_STATUS_OK;
+    }
+
+    IvpStatus InvokePostProcess(const IvpInvokeRequest* request,
+        IvpInvokeResponse* response)
+    {
+        IvpVideoPostConfig cfg{};
+        if (!ReadConfig(request, cfg))
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT, "missing config");
+        const IvpBuffer* in = nullptr;
+        const IvpBuffer* out = nullptr;
+        if (!GetBuffers(request, in, out))
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT, "missing buffers");
+
+        ImageGL::GlVideoPostConfig config = {};
+        config.struct_size = sizeof(config);
+        config.enabled = cfg.enabled;
+        config.denoise = static_cast<ImageGL::GlDenoiseMode>(cfg.denoise);
+        config.sharpen = static_cast<ImageGL::GlSharpenMode>(cfg.sharpen);
+        config.process = static_cast<ImageGL::GlProcessMode>(cfg.process);
+        config.chain = Chain(cfg);
+        config.backend = static_cast<ImageGL::GlGpuBackend>(cfg.backend);
+        config.max_texture_mb = cfg.max_texture_mb;
+        config.debug_log = cfg.debug_log;
+        if (ImageGL::GlVideoPostProcessConfigure(&config) != 0)
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT,
+                ImageGL::GlVideoPostProcessLastError());
+        if (!ImageGL::GlVideoPostProcessIsAvailable())
+            return Fail(response, IVP_STATUS_NOT_AVAILABLE,
+                ImageGL::GlVideoPostProcessLastError());
+        if (ImageGL::GlVideoPostProcess(
+                static_cast<const unsigned char*>(in->data),
+                in->desc.width, in->desc.height,
+                static_cast<unsigned char*>(out->data)) != 0)
+            return Fail(response, IVP_STATUS_BACKEND_ERROR,
+                ImageGL::GlVideoPostProcessLastError());
+        return IVP_STATUS_OK;
+    }
+
+    IvpStatus InvokeWatermark(const IvpInvokeRequest* request,
+        IvpInvokeResponse* response)
+    {
+        IvpWatermarkConfig cfg{};
+        if (!ReadConfig(request, cfg))
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT, "missing config");
+        const IvpBuffer* in = nullptr;
+        const IvpBuffer* out = nullptr;
+        if (!GetBuffers(request, in, out))
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT, "missing buffers");
+
+        ImageGL::GlWatermarkConfig config = {};
+        config.struct_size = sizeof(config);
+        config.enabled = cfg.enabled;
+        config.text = cfg.text;
+        config.font_pixel_height = cfg.font_pixel_height;
+        config.color[0] = cfg.color[0];
+        config.color[1] = cfg.color[1];
+        config.color[2] = cfg.color[2];
+        config.opacity = cfg.opacity;
+        config.center_x = cfg.center_x;
+        config.center_y = cfg.center_y;
+        config.height = cfg.height;
+        config.rotation_degrees = cfg.rotation_degrees;
+        config.tile = cfg.tile;
+        config.tile_spacing = cfg.tile_spacing;
+        config.backend = static_cast<ImageGL::GlGpuBackend>(cfg.backend);
+        config.max_texture_mb = cfg.max_texture_mb;
+        config.debug_log = cfg.debug_log;
+        if (ImageGL::GlWatermarkConfigure(&config) != 0)
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT,
+                ImageGL::GlWatermarkLastError());
+        if (!ImageGL::GlWatermarkIsAvailable())
+            return Fail(response, IVP_STATUS_NOT_AVAILABLE,
+                ImageGL::GlWatermarkLastError());
+        if (ImageGL::GlWatermark(
+                static_cast<const unsigned char*>(in->data),
+                in->desc.width, in->desc.height,
+                static_cast<unsigned char*>(out->data)) != 0)
+            return Fail(response, IVP_STATUS_BACKEND_ERROR,
+                ImageGL::GlWatermarkLastError());
+        return IVP_STATUS_OK;
+    }
+
+    IvpStatus InvokeSdr2Hdr(const IvpInvokeRequest* request,
+        IvpInvokeResponse* response)
+    {
+        IvpSdr2HdrConfig cfg{};
+        if (!ReadConfig(request, cfg))
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT, "missing config");
+        const IvpBuffer* in = nullptr;
+        const IvpBuffer* out = nullptr;
+        if (!GetBuffers(request, in, out))
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT, "missing buffers");
+
+        ImageGL::GlSdr2HdrConfig config = {};
+        config.struct_size = sizeof(config);
+        config.enabled = cfg.enabled;
+        config.sdr_white_nits = cfg.sdr_white_nits;
+        config.diffuse_white_nits = cfg.diffuse_white_nits;
+        config.peak_nits = cfg.peak_nits;
+        config.highlight_knee = cfg.highlight_knee;
+        config.highlight_gamma = cfg.highlight_gamma;
+        if (ImageGL::GlSdr2HdrConfigure(&config) != 0)
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT,
+                ImageGL::GlSdr2HdrLastError());
+        if (!ImageGL::GlSdr2HdrIsAvailable())
+            return Fail(response, IVP_STATUS_NOT_AVAILABLE,
+                ImageGL::GlSdr2HdrLastError());
+        const int srcFormat = ToImgFormat(in->desc.format);
+        if (srcFormat == Format::IMAGE_FORMAT_NONE)
+            return Fail(response, IVP_STATUS_UNSUPPORTED, "unsupported format");
+        if (ImageGL::GlSdr2HdrConvert(
+                static_cast<const unsigned char*>(in->data), srcFormat,
+                in->desc.width, in->desc.height,
+                static_cast<unsigned char*>(out->data)) != 0)
+            return Fail(response, IVP_STATUS_BACKEND_ERROR,
+                ImageGL::GlSdr2HdrLastError());
+        return IVP_STATUS_OK;
+    }
+
+    IvpStatus InvokeHdr2Sdr(const IvpInvokeRequest* request,
+        IvpInvokeResponse* response)
+    {
+        IvpHdr2SdrConfig cfg{};
+        if (!ReadConfig(request, cfg))
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT, "missing config");
+        const IvpBuffer* in = nullptr;
+        const IvpBuffer* out = nullptr;
+        if (!GetBuffers(request, in, out))
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT, "missing buffers");
+
+        ImageGL::GlHdr2SdrConfig config = {};
+        config.struct_size = sizeof(config);
+        config.enabled = cfg.enabled;
+        config.op = static_cast<ImageGL::GlHdr2SdrOperator>(cfg.op);
+        config.target_nits = cfg.target_nits;
+        config.source_peak_nits = cfg.source_peak_nits;
+        config.exposure = cfg.exposure;
+        if (ImageGL::GlHdr2SdrConfigure(&config) != 0)
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT,
+                ImageGL::GlHdr2SdrLastError());
+        if (!ImageGL::GlHdr2SdrIsAvailable())
+            return Fail(response, IVP_STATUS_NOT_AVAILABLE,
+                ImageGL::GlHdr2SdrLastError());
+
+        int rc = -1;
+        if (cfg.variant == IVP_HDR2SDR_VARIANT_RADIANCE)
+        {
+            rc = ImageGL::GlToneMapRadiance2Sdr(
+                static_cast<const float*>(in->data),
+                in->desc.width, in->desc.height, in->desc.channels,
+                static_cast<unsigned char*>(out->data), cfg.dst_channels);
+        }
+        else
+        {
+            rc = ImageGL::GlToneMapHdr2Sdr(
+                static_cast<const uint16_t*>(in->data),
+                in->desc.width, in->desc.height, in->desc.channels,
+                in->desc.stride, cfg.bits_per_channel,
+                cfg.bt2020_primaries != 0,
+                static_cast<ImageGL::GlHdr2SdrTransfer>(cfg.transfer),
+                static_cast<unsigned char*>(out->data), cfg.dst_channels);
+        }
+        if (rc != 0)
+            return Fail(response, IVP_STATUS_BACKEND_ERROR,
+                ImageGL::GlHdr2SdrLastError());
+        return IVP_STATUS_OK;
+    }
+
+    const IvpPluginInfo* PluginInfo(void)
+    {
+        return &kInfo;
+    }
+
+    IvpStatus PluginCreate(void** outInstance)
+    {
+        if (outInstance == nullptr)
+            return IVP_STATUS_INVALID_ARGUMENT;
+        *outInstance = static_cast<void*>(const_cast<IvpPluginInfo*>(&kInfo));
+        return IVP_STATUS_OK;
+    }
+
+    void PluginDestroy(void* instance)
+    {
+        (void)instance;
+    }
+
+    IvpStatus PluginInvoke(void* instance, const IvpInvokeRequest* request,
+        IvpInvokeResponse* response)
+    {
+        (void)instance;
+        if (request == nullptr || response == nullptr ||
+            request->struct_size < sizeof(IvpInvokeRequest))
+            return IVP_STATUS_INVALID_ARGUMENT;
+        if (response->struct_size < sizeof(IvpInvokeResponse))
+            return IVP_STATUS_INVALID_ARGUMENT;
+
+        IvpStatus status = IVP_STATUS_UNSUPPORTED;
+        switch (request->opcode)
+        {
+        case IVP_OP_FORMAT_CONVERT:
+            status = InvokeFormatConvert(request, response);
+            break;
+        case IVP_OP_SCALE:
+            status = InvokeScale(request, response);
+            break;
+        case IVP_OP_RESTORE:
+            status = InvokeRestore(request, response);
+            break;
+        case IVP_OP_DENOISE:
+            status = InvokeDenoise(request, response);
+            break;
+        case IVP_OP_DEBLUR:
+            status = InvokeDeblur(request, response);
+            break;
+        case IVP_OP_POSTPROCESS:
+            status = InvokePostProcess(request, response);
+            break;
+        case IVP_OP_WATERMARK:
+            status = InvokeWatermark(request, response);
+            break;
+        case IVP_OP_SDR2HDR:
+            status = InvokeSdr2Hdr(request, response);
+            break;
+        case IVP_OP_HDR2SDR:
+            status = InvokeHdr2Sdr(request, response);
+            break;
+        default:
+            return Fail(response, IVP_STATUS_UNSUPPORTED, "unknown opcode");
+        }
+
+        response->status = static_cast<uint32_t>(status);
+        return status;
+    }
+
+    void PluginCancel(void* instance, uint32_t requestId)
+    {
+        (void)instance;
+        (void)requestId;
+        // ImageGL calls are not cancellable; the sandbox relies on timeouts.
+    }
+
+    const char* PluginLastError(void* instance)
+    {
+        (void)instance;
+        return "";
+    }
+
+    const IvpPluginApi kApi = {
+        sizeof(IvpPluginApi),
+        IVP_PLUGIN_ABI_VERSION,
+        PluginInfo,
+        PluginCreate,
+        PluginDestroy,
+        PluginInvoke,
+        PluginCancel,
+        PluginLastError
+    };
+} // namespace
+
+extern "C" IVP_PLUGIN_EXPORT const IvpPluginApi* ivPluginGetApiV2(
+    uint32_t hostAbiVersion)
+{
+    if (hostAbiVersion < IVP_PLUGIN_ABI_VERSION)
+        return nullptr;
+    return &kApi;
+}

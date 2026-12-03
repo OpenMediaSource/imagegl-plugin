@@ -76,6 +76,9 @@ file(GLOB OPENGL_SRC CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/*.h
 )
 list(REMOVE_ITEM OPENGL_SRC ${SHADER_STRING_SOURCE})
+# The plugin entry point is compiled only into the shared plugin target.
+list(REMOVE_ITEM OPENGL_SRC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/imagegl_plugin_entry.cpp)
 
 # Vendored ImageViewLib core slice must be compiled into ImageGL so the archive
 # is self-contained (no ImageViewLib link required by consumers).
@@ -94,3 +97,24 @@ target_link_libraries(ImageGL PUBLIC glad glfw)
 if(UNIX)
     target_link_libraries(ImageGL PUBLIC ${CMAKE_DL_LIBS})
 endif()
+
+# --- Out-of-process plugin shared library (image-plugin-sdk ABI v2) ---
+# The host loads this DLL through ivplugin-host. Point IMAGE_PLUGIN_SDK_DIR at a
+# checkout of the image-plugin-sdk repository (sibling checkout by default).
+set(IMAGE_PLUGIN_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../image-plugin-sdk"
+    CACHE PATH "image-plugin-sdk checkout")
+
+add_library(imagegl_plugin SHARED src/imagegl_plugin_entry.cpp)
+target_include_directories(imagegl_plugin PRIVATE
+    ${IMAGE_PLUGIN_SDK_DIR}/include)
+target_compile_definitions(imagegl_plugin PRIVATE IVP_PLUGIN_BUILD)
+target_link_libraries(imagegl_plugin PRIVATE ImageGL glad glfw)
+
+if(WIN32)
+    target_link_libraries(imagegl_plugin PRIVATE opengl32 gdi32 dwmapi)
+elseif(UNIX)
+    find_package(OpenGL REQUIRED)
+    target_link_libraries(imagegl_plugin PRIVATE OpenGL::GL ${CMAKE_DL_LIBS})
+endif()
+
+set_target_properties(imagegl_plugin PROPERTIES OUTPUT_NAME "imagegl_plugin")
