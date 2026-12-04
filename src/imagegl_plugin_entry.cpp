@@ -8,8 +8,8 @@
 //   SDR2HDR        : [0]=input  [1]=output (packed RGB10 LE)
 //   HDR2SDR        : [0]=input  [1]=output (RGB24/RGBA8)
 
-// imageformat.h (vendored ImageViewLib core) relies on these being included
-// before it; include them explicitly so this translation unit is standalone.
+// imageformat_internal.h is the plugin's own format vocabulary; the SDK's
+// IVP_FORMAT_* constants are matched against it by static_assert below.
 #include <map>
 #include <string>
 #include <vector>
@@ -27,13 +27,19 @@
 #include "glscale.h"
 #include "glsdr2hdr.h"
 #include "glwatermark.h"
-#include "imageformat.h"
+#include "imageformat_internal.h"
 
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 
 namespace
 {
+    // This translation unit is the only place that sees both the SDK's
+    // IVP_FORMAT_* constants and the plugin's own format enum, so the mapping
+    // is spelled out here with PixelFormat unqualified for readability.
+    using ImageGL::PixelFormat;
+
     const IvpPluginInfo kInfo = {
         sizeof(IvpPluginInfo),
         IVP_PLUGIN_ABI_VERSION,
@@ -84,23 +90,68 @@ namespace
         return in->data != nullptr && out->data != nullptr;
     }
 
-    int ToImgFormat(uint32_t format)
+    // Wire format -> plugin pixel format. The plugin no longer shares the
+    // application's Format::ImgFormat enum, so this is the single translation
+    // point between the SDK's IVP_FORMAT_* vocabulary and our own PixelFormat.
+    // The static asserts below pin the numeric identity the mapping relies on.
+    static_assert(static_cast<int>(PixelFormat::RGBA8) == IVP_FORMAT_RGBA8, "wire mismatch");
+    static_assert(static_cast<int>(PixelFormat::RGB8) == IVP_FORMAT_RGB8, "wire mismatch");
+    static_assert(static_cast<int>(PixelFormat::BGRA8) == IVP_FORMAT_BGRA8, "wire mismatch");
+    static_assert(static_cast<int>(PixelFormat::BGR8) == IVP_FORMAT_BGR8, "wire mismatch");
+    static_assert(static_cast<int>(PixelFormat::GRAY8) == IVP_FORMAT_GRAY8, "wire mismatch");
+    static_assert(static_cast<int>(PixelFormat::GRAY16) == IVP_FORMAT_GRAY16, "wire mismatch");
+    static_assert(static_cast<int>(PixelFormat::NV12) == IVP_FORMAT_NV12, "wire mismatch");
+    static_assert(static_cast<int>(PixelFormat::NV21) == IVP_FORMAT_NV21, "wire mismatch");
+    static_assert(static_cast<int>(PixelFormat::I420) == IVP_FORMAT_I420, "wire mismatch");
+    static_assert(static_cast<int>(PixelFormat::YUY2) == IVP_FORMAT_YUY2, "wire mismatch");
+    static_assert(static_cast<int>(PixelFormat::P010) == IVP_FORMAT_P010, "wire mismatch");
+    static_assert(static_cast<int>(PixelFormat::RGB10LE) == IVP_FORMAT_RGB10LE, "wire mismatch");
+
+    PixelFormat ToPixelFormat(uint32_t format)
     {
         switch (format)
         {
-        case IVP_FORMAT_RGBA8: return Format::IMAGE_FORMAT_RGBA;
-        case IVP_FORMAT_RGB8: return Format::IMAGE_FORMAT_RGB24;
-        case IVP_FORMAT_BGRA8: return Format::IMAGE_FORMAT_BGRA;
-        case IVP_FORMAT_BGR8: return Format::IMAGE_FORMAT_BGR24;
-        case IVP_FORMAT_GRAY8: return Format::IMAGE_FORMAT_Y8;
-        case IVP_FORMAT_GRAY16: return Format::IMAGE_FORMAT_Y16;
-        case IVP_FORMAT_NV12: return Format::IMAGE_FORMAT_NV12;
-        case IVP_FORMAT_NV21: return Format::IMAGE_FORMAT_NV21;
-        case IVP_FORMAT_I420: return Format::IMAGE_FORMAT_I420;
-        case IVP_FORMAT_YUY2: return Format::IMAGE_FORMAT_YUY2;
-        case IVP_FORMAT_P010: return Format::IMAGE_FORMAT_P010;
-        default: return Format::IMAGE_FORMAT_NONE;
+        case IVP_FORMAT_RGBA8: return PixelFormat::RGBA8;
+        case IVP_FORMAT_RGB8: return PixelFormat::RGB8;
+        case IVP_FORMAT_BGRA8: return PixelFormat::BGRA8;
+        case IVP_FORMAT_BGR8: return PixelFormat::BGR8;
+        case IVP_FORMAT_GRAY8: return PixelFormat::GRAY8;
+        case IVP_FORMAT_GRAY16: return PixelFormat::GRAY16;
+        case IVP_FORMAT_NV12: return PixelFormat::NV12;
+        case IVP_FORMAT_NV21: return PixelFormat::NV21;
+        case IVP_FORMAT_I420: return PixelFormat::I420;
+        case IVP_FORMAT_YUY2: return PixelFormat::YUY2;
+        case IVP_FORMAT_P010: return PixelFormat::P010;
+        case IVP_FORMAT_RGB10LE: return PixelFormat::RGB10LE;
+        default: return PixelFormat::Unknown;
         }
+    }
+
+    // Every op except FORMAT_CONVERT uploads a plane as one tightly packed
+    // texture, so a padded row pitch would shear the image. Reject it here -
+    // once, at the opcode boundary - instead of letting each op mis-render.
+    IvpStatus RequireTightRows(const IvpInvokeRequest* request,
+        IvpInvokeResponse* response)
+    {
+        if (request->buffers == nullptr)
+            return IVP_STATUS_OK;
+        for (uint32_t i = 0; i < request->buffer_count; ++i)
+        {
+            const IvpBuffer& buffer = request->buffers[i];
+            const size_t tight = ImageGL::PlaneStride(
+                ToPixelFormat(buffer.desc.format), 0, buffer.desc.width);
+            if (buffer.desc.stride == 0 || tight == 0 ||
+                buffer.desc.stride == tight)
+                continue;
+            char message[160];
+            std::snprintf(message, sizeof(message),
+                "this op requires tightly packed rows "
+                "(stride %llu, expected %llu)",
+                static_cast<unsigned long long>(buffer.desc.stride),
+                static_cast<unsigned long long>(tight));
+            return Fail(response, IVP_STATUS_UNSUPPORTED, message);
+        }
+        return IVP_STATUS_OK;
     }
 
     const char* ScalePreset(int preset)
@@ -132,15 +183,15 @@ namespace
         const IvpBuffer* out = nullptr;
         if (!GetBuffers(request, in, out))
             return Fail(response, IVP_STATUS_INVALID_ARGUMENT, "missing buffers");
-        const int srcFormat = ToImgFormat(in->desc.format);
-        const int dstFormat = ToImgFormat(out->desc.format);
-        if (srcFormat == Format::IMAGE_FORMAT_NONE ||
-            dstFormat == Format::IMAGE_FORMAT_NONE)
+        const PixelFormat srcFormat = ToPixelFormat(in->desc.format);
+        const PixelFormat dstFormat = ToPixelFormat(out->desc.format);
+        if (srcFormat == PixelFormat::Unknown || dstFormat == PixelFormat::Unknown)
             return Fail(response, IVP_STATUS_UNSUPPORTED, "unsupported format");
         if (ImageGL::GlFormatConvert(
                 static_cast<const unsigned char*>(in->data), srcFormat,
-                in->desc.width, in->desc.height,
-                static_cast<unsigned char*>(out->data), dstFormat) != 0)
+                in->desc.width, in->desc.height, in->desc.stride,
+                static_cast<unsigned char*>(out->data), dstFormat,
+                out->desc.stride) != 0)
             return Fail(response, IVP_STATUS_BACKEND_ERROR,
                 ImageGL::GlFormatLastError());
         return IVP_STATUS_OK;
@@ -389,8 +440,8 @@ namespace
         if (!ImageGL::GlSdr2HdrIsAvailable())
             return Fail(response, IVP_STATUS_NOT_AVAILABLE,
                 ImageGL::GlSdr2HdrLastError());
-        const int srcFormat = ToImgFormat(in->desc.format);
-        if (srcFormat == Format::IMAGE_FORMAT_NONE)
+        const PixelFormat srcFormat = ToPixelFormat(in->desc.format);
+        if (srcFormat == PixelFormat::Unknown)
             return Fail(response, IVP_STATUS_UNSUPPORTED, "unsupported format");
         if (ImageGL::GlSdr2HdrConvert(
                 static_cast<const unsigned char*>(in->data), srcFormat,
@@ -479,6 +530,15 @@ namespace
             return IVP_STATUS_INVALID_ARGUMENT;
 
         IvpStatus status = IVP_STATUS_UNSUPPORTED;
+        if (request->opcode != IVP_OP_FORMAT_CONVERT)
+        {
+            status = RequireTightRows(request, response);
+            if (status != IVP_STATUS_OK)
+            {
+                response->status = static_cast<uint32_t>(status);
+                return status;
+            }
+        }
         switch (request->opcode)
         {
         case IVP_OP_FORMAT_CONVERT:

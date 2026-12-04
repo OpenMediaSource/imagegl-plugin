@@ -82,10 +82,14 @@ public:
      * @brief Create a texture and upload optional pixel data.
      *
      * @param nearest Use GL_NEAREST filtering for integer textures.
+     * @param error   Receives a description when creation fails.
+     * @param unpackRowLength Row pitch of @p data in texels; 0 means tightly
+     *        packed. Non-zero lets a padded source be uploaded in place, without
+     *        first repacking the rows.
      */
     bool Create(int width, int height, GLint internalFormat, GLenum format,
                 GLenum type, const void* data, bool nearest,
-                std::string* error = nullptr);
+                std::string* error = nullptr, int unpackRowLength = 0);
 
     void Reset();
 

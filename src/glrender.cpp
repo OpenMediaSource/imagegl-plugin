@@ -162,7 +162,7 @@ GlTexture& GlTexture::operator=(GlTexture&& other) noexcept
 
 bool GlTexture::Create(int width, int height, GLint internalFormat,
                        GLenum format, GLenum type, const void* data,
-                       bool nearest, std::string* error)
+                       bool nearest, std::string* error, int unpackRowLength)
 {
     Reset();
     if (width <= 0 || height <= 0) {
@@ -200,7 +200,10 @@ bool GlTexture::Create(int width, int height, GLint internalFormat,
     glGetIntegerv(GL_UNPACK_IMAGE_HEIGHT, &oldImageHeight);
     glGetIntegerv(GL_UNPACK_SKIP_IMAGES, &oldSkipImages);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    // A non-zero row length lets the caller hand over rows that are padded to
+    // some pitch; the upload then reads them in place instead of requiring a
+    // repacked copy.
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, unpackRowLength);
     glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
     glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
     glPixelStorei(GL_UNPACK_IMAGE_HEIGHT, 0);

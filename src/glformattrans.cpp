@@ -6,9 +6,10 @@
 #include "shaderloader.h"
 #include "shaders_string.h"
 #include <glad/glad.h>
-#include "imageformat.h"
-#include "imagecolormatrix.h"
+#include "color_matrix.h"
+#include "imageformat_internal.h"
 #include "gl_debug.h"
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
 #include <iostream>
@@ -27,8 +28,6 @@ static void dbg_check_gl_error(const char* where) {
     }
 }
 
-using namespace Format;
-
 namespace {
 
 // ============================================================================
@@ -38,15 +37,20 @@ enum class OutputLayout { Rgba, Rgb24, Y8, Uv8, Y16, Uv16, Yuy2 };
 
 class GLFormatConverter {
 public:
-    bool Convert(const unsigned char* data, int format, int width, int height,
-                 unsigned char* out, int dstFormat);
+    bool Convert(const unsigned char* data, PixelFormat format, int width,
+                 int height, size_t srcStride, unsigned char* out,
+                 PixelFormat dstFormat, size_t dstStride);
     const std::string& LastError() const { return lastError_; }
 
 private:
-    unsigned int UploadTexture8(const void* data, int w, int h, int channels);
-    unsigned int UploadTexture16(const void* data, int w, int h, int channels);
-    unsigned int UploadTextureUI8(const void* data, int w, int h, int channels);
-    unsigned int UploadTextureUI16(const void* data, int w, int h, int channels);
+    unsigned int UploadTexture8(const void* data, int w, int h, int channels,
+                                size_t stride);
+    unsigned int UploadTexture16(const void* data, int w, int h, int channels,
+                                 size_t stride);
+    unsigned int UploadTextureUI8(const void* data, int w, int h, int channels,
+                                  size_t stride);
+    unsigned int UploadTextureUI16(const void* data, int w, int h, int channels,
+                                   size_t stride);
 
     void DeleteTextures();
     bool GenerateFBO(int width, int height, OutputLayout layout);
@@ -54,9 +58,9 @@ private:
     bool RenderPass(const char* fragShader,
                     int targetWidth, int targetHeight, OutputLayout layout,
                     GLenum readFormat, GLenum readType, void* readOut,
-                    const char* passName);
+                    int readRowBytes, const char* passName);
     bool EncodeRgbToYuv(int width, int height, unsigned char* out,
-                        int dstFormat);
+                        PixelFormat dstFormat, size_t dstStride);
 
     GlFramebuffer fbo_;
     GlFullscreenQuad quad_;
@@ -66,113 +70,44 @@ private:
 
 // ============================================================================
 // Plane descriptor for multi-texture formats
+//
+// Derived from the plugin's own attribute table instead of a per-format switch,
+// so a format is described in exactly one place (imageformat_internal.cpp).
 // ============================================================================
 struct PlaneDesc {
     int count;
     struct {
-        int offset;      // byte offset in source data
+        size_t offset;   // byte offset in source data
         int width;       // texture width in pixels
         int height;      // texture height in pixels
         int bpp;         // bytes per pixel (1 or 2)
         int channels;    // 1 = single-channel, 2 = dual-channel interleaved
+        int stride;      // bytes per row (== width*bpp when tightly packed)
     } planes[4];
 };
 
-static PlaneDesc getPlaneDesc(int format, int w, int h) {
+static PlaneDesc getPlaneDesc(PixelFormat format, int w, int h,
+                              size_t srcStride) {
     PlaneDesc pd = {};
-    switch (format) {
-        // --- Two-texture semi-planar (8-bit) ---
-    case IMAGE_FORMAT_NV12:
-    case IMAGE_FORMAT_NV21:
-        pd.count = 2;
-        pd.planes[0] = { 0,          w,   h,     1, 1 };
-        pd.planes[1] = { w * h,      w / 2,   h / 2, 1, 2 };
-        break;
-    case IMAGE_FORMAT_NV16:
-    case IMAGE_FORMAT_NV61:
-    case IMAGE_FORMAT_P208: // semi-planar 4:2:2, same layout as NV16
-        pd.count = 2;
-        pd.planes[0] = { 0,          w,   h,     1, 1 };
-        pd.planes[1] = { w * h,      w / 2,   h,     1, 2 };
-        break;
-    case IMAGE_FORMAT_NV11:
-        pd.count = 2;
-        pd.planes[0] = { 0,          w,     h,   1, 1 };
-        pd.planes[1] = { w * h,      w / 4, h,   1, 2 };
-        break;
-        // --- Two-texture semi-planar (10/16-bit) ---
-        // P010/P016: Y plane w*h*2 bytes; UV interleaved plane has (w/2)*(h/2)
-        // pairs, each pair = 2 channels x 2 bytes = 4 bytes -> total w*h bytes.
-    case IMAGE_FORMAT_P010:
-    case IMAGE_FORMAT_P016:
-        pd.count = 2;
-        pd.planes[0] = { 0,              w,     h,     2, 1 };
-        pd.planes[1] = { w * h * 2,      w / 2, h / 2, 2, 2 };
-        break;
-        // --- Three-texture planar (8-bit) ---
-    case IMAGE_FORMAT_I420:
-        pd.count = 3;
-        pd.planes[0] = { 0,                w,   h,     1, 1 };
-        pd.planes[1] = { w * h,            w / 2, h / 2,   1, 1 };
-        pd.planes[2] = { w * h + w * h / 4,    w / 2, h / 2,   1, 1 };
-        break;
-    case IMAGE_FORMAT_YV12:
-        pd.count = 3;
-        pd.planes[0] = { 0,                w,   h,     1, 1 };
-        pd.planes[1] = { w * h,            w / 2, h / 2,   1, 1 }; // V
-        pd.planes[2] = { w * h + w * h / 4,    w / 2, h / 2,   1, 1 }; // U
-        break;
-    case IMAGE_FORMAT_444P:
-    case IMAGE_FORMAT_YV24:
-        pd.count = 3;
-        pd.planes[0] = { 0,            w,   h,   1, 1 };
-        pd.planes[1] = { w * h,        w,   h,   1, 1 };
-        pd.planes[2] = { w * h * 2,    w,   h,   1, 1 };
-        break;
-    case IMAGE_FORMAT_422V: // 440 subsampling
-        pd.count = 3;
-        pd.planes[0] = { 0,                w,   h,     1, 1 };
-        pd.planes[1] = { w * h,            w,   h / 2,   1, 1 };
-        pd.planes[2] = { w * h + w * h / 2,    w,   h / 2,   1, 1 };
-        break;
-    case IMAGE_FORMAT_411P:
-    case IMAGE_FORMAT_411R:
-        pd.count = 3;
-        pd.planes[0] = { 0,                w,   h,     1, 1 };
-        pd.planes[1] = { w * h,            w / 4, h,     1, 1 };
-        pd.planes[2] = { w * h + w * h / 4,    w / 4, h,     1, 1 };
-        break;
-        // --- Three-texture planar (10-bit) ---
-    case IMAGE_FORMAT_I010:
-        pd.count = 3;
-        pd.planes[0] = { 0,                  w,   h,     2, 1 };
-        pd.planes[1] = { w * h * 2,          w / 2, h / 2,   2, 1 };
-        pd.planes[2] = { w * h * 2 + w * h / 2,  w / 2, h / 2,   2, 1 };
-        break;
-        // --- Three-texture planar RGB ---
-    case IMAGE_FORMAT_RGBP:
-        pd.count = 3;
-        pd.planes[0] = { 0,            w,   h,   1, 1 };
-        pd.planes[1] = { w * h,        w,   h,   1, 1 };
-        pd.planes[2] = { w * h * 2,    w,   h,   1, 1 };
-        break;
-    case IMAGE_FORMAT_BGRP:
-        pd.count = 3;
-        pd.planes[0] = { 0,            w,   h,   1, 1 };
-        pd.planes[1] = { w * h,        w,   h,   1, 1 };
-        pd.planes[2] = { w * h * 2,    w,   h,   1, 1 };
-        break;
-        // --- Four-texture ---
-    case IMAGE_FORMAT_YV32:
-        pd.count = 4;
-        pd.planes[0] = { 0,                w,   h,   1, 1 };
-        pd.planes[1] = { w * h,            w,   h,   1, 1 };
-        pd.planes[2] = { w * h * 2,        w,   h,   1, 1 };
-        pd.planes[3] = { w * h * 3,        w,   h,   1, 1 };
-        break;
-    default:
-        break;
+    const FormatAttrs* attrs = Describe(format);
+    if (attrs == nullptr || attrs->planeCount <= 1)
+        return pd;   // single-texture path
+
+    size_t offset = 0;
+    for (int i = 0; i < attrs->planeCount && i < 4; i++) {
+        const PlaneAttrs& pa = attrs->planes[i];
+        const int pw = std::max(1, w / pa.widthDiv);
+        const int ph = std::max(1, h / pa.heightDiv);
+        const int bpp = pa.channels * pa.bytesPerChannel;
+        // A padded stride can only describe plane 0; chroma planes are always
+        // addressed tightly behind it (multi-plane + padding is rejected by
+        // Convert() before we get here).
+        const int stride = (i == 0 && srcStride != 0)
+            ? static_cast<int>(srcStride) : pw * bpp;
+        pd.planes[i] = { offset, pw, ph, pa.bytesPerChannel, pa.channels, stride };
+        offset += static_cast<size_t>(stride) * static_cast<size_t>(ph);
     }
+    pd.count = attrs->planeCount;
     return pd;
 }
 
@@ -186,9 +121,21 @@ void GLFormatConverter::DeleteTextures() {
 
 // ============================================================================
 // Texture upload helpers
+//
+// `stride` is the byte distance between source rows. glTexImage2D has no
+// per-call stride, so a padded source is described through
+// GL_UNPACK_ROW_LENGTH (in texels) for the duration of the upload - that keeps
+// the "no intermediate copy" property for non-tightly-packed images.
 // ============================================================================
 
-unsigned int GLFormatConverter::UploadTexture8(const void* data, int w, int h, int channels) {
+static int UnpackRowLength(size_t stride, int bytesPerTexel)
+{
+    if (stride == 0 || bytesPerTexel <= 0)
+        return 0;   // tightly packed
+    return static_cast<int>(stride / static_cast<size_t>(bytesPerTexel));
+}
+
+unsigned int GLFormatConverter::UploadTexture8(const void* data, int w, int h, int channels, size_t stride) {
     GLint internalFormat;
     GLenum format;
     switch (channels) {
@@ -201,7 +148,7 @@ unsigned int GLFormatConverter::UploadTexture8(const void* data, int w, int h, i
     GlTexture texture;
     std::string error;
     if (!texture.Create(w, h, internalFormat, format, GL_UNSIGNED_BYTE,
-                        data, false, &error)) {
+                        data, false, &error, UnpackRowLength(stride, channels))) {
         GlLog("GLFormatConverter: texture upload failed: %s\n", error.c_str());
         return 0;
     }
@@ -210,7 +157,7 @@ unsigned int GLFormatConverter::UploadTexture8(const void* data, int w, int h, i
     return id;
 }
 
-unsigned int GLFormatConverter::UploadTexture16(const void* data, int w, int h, int channels) {
+unsigned int GLFormatConverter::UploadTexture16(const void* data, int w, int h, int channels, size_t stride) {
     GLint internalFormat;
     GLenum format;
     switch (channels) {
@@ -223,7 +170,7 @@ unsigned int GLFormatConverter::UploadTexture16(const void* data, int w, int h, 
     GlTexture texture;
     std::string error;
     if (!texture.Create(w, h, internalFormat, format, GL_UNSIGNED_SHORT,
-                        data, false, &error)) {
+                        data, false, &error, UnpackRowLength(stride, channels * 2))) {
         GlLog("GLFormatConverter: texture upload failed: %s\n", error.c_str());
         return 0;
     }
@@ -232,13 +179,13 @@ unsigned int GLFormatConverter::UploadTexture16(const void* data, int w, int h, 
     return id;
 }
 
-unsigned int GLFormatConverter::UploadTextureUI8(const void* data, int w, int h, int channels) {
+unsigned int GLFormatConverter::UploadTextureUI8(const void* data, int w, int h, int channels, size_t stride) {
     GLint internalFormat = (channels == 2) ? GL_RG8UI : GL_RGBA8UI;
     GLenum format = (channels == 2) ? GL_RG_INTEGER : GL_RGBA_INTEGER;
     GlTexture texture;
     std::string error;
     if (!texture.Create(w, h, internalFormat, format, GL_UNSIGNED_BYTE,
-                        data, true, &error)) {
+                        data, true, &error, UnpackRowLength(stride, channels))) {
         GlLog("GLFormatConverter: texture upload failed: %s\n", error.c_str());
         return 0;
     }
@@ -247,13 +194,13 @@ unsigned int GLFormatConverter::UploadTextureUI8(const void* data, int w, int h,
     return id;
 }
 
-unsigned int GLFormatConverter::UploadTextureUI16(const void* data, int w, int h, int channels) {
+unsigned int GLFormatConverter::UploadTextureUI16(const void* data, int w, int h, int channels, size_t stride) {
     GLint internalFormat = (channels == 2) ? GL_RG16UI : GL_RGBA16UI;
     GLenum format = (channels == 2) ? GL_RG_INTEGER : GL_RGBA_INTEGER;
     GlTexture texture;
     std::string error;
     if (!texture.Create(w, h, internalFormat, format, GL_UNSIGNED_SHORT,
-                        data, true, &error)) {
+                        data, true, &error, UnpackRowLength(stride, channels * 2))) {
         GlLog("GLFormatConverter: texture upload failed: %s\n", error.c_str());
         return 0;
     }
@@ -336,11 +283,28 @@ static void SetColorMatrixUniforms(const ShaderLoader& shader) {
     shader.SetVec3("uYuvVc", m.vc[0], m.vc[1], m.vc[2]);
 }
 
+// Bytes per texel of the readback format/type pair, needed to turn a padded
+// destination stride into GL_PACK_ROW_LENGTH.
+static int ReadbackTexelBytes(GLenum format, GLenum type)
+{
+    int channels = 0;
+    switch (format) {
+    case GL_RED:  channels = 1; break;
+    case GL_RG:   channels = 2; break;
+    case GL_RGB:  channels = 3; break;
+    case GL_RGBA: channels = 4; break;
+    default:      return 0;
+    }
+    const int sampleBytes = (type == GL_UNSIGNED_SHORT) ? 2 : 1;
+    return channels * sampleBytes;
+}
+
 bool GLFormatConverter::RenderPass(const char* fragShader,
                                    int targetWidth, int targetHeight,
                                    OutputLayout layout,
                                    GLenum readFormat, GLenum readType,
-                                   void* readOut, const char* passName) {
+                                   void* readOut, int readRowBytes,
+                                   const char* passName) {
     if (textures_.empty()) {
         lastError_ = std::string("no source texture for ") + passName;
         return false;
@@ -380,44 +344,57 @@ bool GLFormatConverter::RenderPass(const char* fragShader,
     dbg_check_gl_error("after draw for YUV output pass");
 
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    const int texelBytes = ReadbackTexelBytes(readFormat, readType);
+    const int packRowLength = (readRowBytes != 0 && texelBytes > 0)
+        ? readRowBytes / texelBytes : 0;
+    glPixelStorei(GL_PACK_ROW_LENGTH, packRowLength);
     glReadPixels(0, 0, targetWidth, targetHeight, readFormat, readType,
                  readOut);
+    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
     dbg_check_gl_error("after glReadPixels() for YUV output");
     return true;
 }
 
 bool GLFormatConverter::EncodeRgbToYuv(int width, int height,
-                                       unsigned char* out, int dstFormat) {
+                                       unsigned char* out, PixelFormat dstFormat,
+                                       size_t dstStride) {
+    // Plane offsets follow the format table, so a padded destination row only
+    // shifts where the chroma plane starts.
+    const size_t yBytes = PlaneBytes(dstFormat, 0, width, height, dstStride);
+    const int rowBytes = dstStride != 0 ? static_cast<int>(dstStride) : 0;
+
     switch (dstFormat) {
-    case IMAGE_FORMAT_NV12:
+    case PixelFormat::NV12:
         if (!RenderPass(conv_rgb_to_nv12_y_content,
                         width, height, OutputLayout::Y8,
-                        GL_RED, GL_UNSIGNED_BYTE, out, "NV12 Y")) {
+                        GL_RED, GL_UNSIGNED_BYTE, out, rowBytes, "NV12 Y")) {
             return false;
         }
         return RenderPass(conv_rgb_to_nv12_uv_content,
                           width / 2, height / 2, OutputLayout::Uv8,
                           GL_RG, GL_UNSIGNED_BYTE,
-                          out + static_cast<size_t>(width) * height,
+                          out + yBytes,
+                          rowBytes != 0 ? rowBytes / 2 : 0,
                           "NV12 UV");
-    case IMAGE_FORMAT_P010:
+    case PixelFormat::P010:
         if (!RenderPass(conv_rgb_to_p010_y_content,
                         width, height, OutputLayout::Y16,
-                        GL_RED, GL_UNSIGNED_SHORT, out, "P010 Y")) {
+                        GL_RED, GL_UNSIGNED_SHORT, out, rowBytes, "P010 Y")) {
             return false;
         }
         return RenderPass(conv_rgb_to_p010_uv_content,
                           width / 2, height / 2, OutputLayout::Uv16,
                           GL_RG, GL_UNSIGNED_SHORT,
-                          out + static_cast<size_t>(width) * height * 2,
+                          out + yBytes,
+                          rowBytes != 0 ? rowBytes / 2 : 0,
                           "P010 UV");
-    case IMAGE_FORMAT_YUY2:
+    case PixelFormat::YUY2:
         return RenderPass(conv_rgb_to_yuy2_content,
                           width / 2, height, OutputLayout::Yuy2,
-                          GL_RGBA, GL_UNSIGNED_BYTE, out, "YUY2");
+                          GL_RGBA, GL_UNSIGNED_BYTE, out, rowBytes, "YUY2");
     default:
         lastError_ = std::string("unsupported YUV destination format: ")
-            + MapFormatToString(dstFormat);
+            + FormatName(dstFormat);
         return false;
     }
 }
@@ -439,93 +416,38 @@ bool GLFormatConverter::GenerateQuad() {
 // Shader selection
 //
 // Every conv/*_to_rgba.frag shader resolves a source format to RGB in
-// frag_col.rgb. Every destination format (RGBA8 / RGB24) reuses the same
-// shader set; only the framebuffer format and the glReadPixels format change
-// with the requested destination.
+// frag_col.rgb. Both destinations (RGBA8 / RGB8) reuse the same shader set; only
+// the framebuffer format and the glReadPixels format change with the requested
+// destination.
+//
+// The table is limited to the formats the host can actually hand us. Anything
+// else is converted on the application side before it crosses the process
+// boundary, so no shader is dead weight here.
 // ============================================================================
 
-static const char* selectShaderName(int format) {
+static const char* selectShaderName(PixelFormat format) {
     switch (format) {
-        // --- RGB passthrough (single sampler2D, 'display') ---
-    case IMAGE_FORMAT_RGB24:  // uploaded as GL_RGB8, sample.rgba already correct
-    case IMAGE_FORMAT_RGBA:   // uploaded as GL_RGBA8 (R,G,B,A)
-    case IMAGE_FORMAT_RGBX:   // same as RGBA, ignore X (alpha forced to 1 by shader)
+    // --- RGB passthrough (uploaded as GL_RGB8 / GL_RGBA8) ---
+    case PixelFormat::RGB8:
+    case PixelFormat::RGBA8:
         return conv_rgb24_to_rgba_content;
 
-        // --- RGB channel swizzle (single texture, sampler2D) ---
-    case IMAGE_FORMAT_BGRA:  return conv_bgra_to_rgba_content;
-    case IMAGE_FORMAT_ARGB:  return conv_argb_to_rgba_content;
-    case IMAGE_FORMAT_ABGR:  return conv_abgr_to_rgba_content;
-    case IMAGE_FORMAT_BGR24: return conv_bgr24_to_rgba_content;
-    case IMAGE_FORMAT_BGRX:  return conv_bgra_to_rgba_content; // BGR + ignored X
-    case IMAGE_FORMAT_XRGB:  return conv_argb_to_rgba_content;
-    case IMAGE_FORMAT_XBGR:  return conv_abgr_to_rgba_content;
+    // --- RGB channel swizzle (single texture, sampler2D) ---
+    case PixelFormat::BGRA8: return conv_bgra_to_rgba_content;
+    case PixelFormat::BGR8:  return conv_bgr24_to_rgba_content;
 
-        // --- Packed RGB (usampler2D) ---
-    case IMAGE_FORMAT_RGB565:  return conv_rgb565_to_rgba_content;
-    case IMAGE_FORMAT_BGR565:  return conv_bgr565_to_rgba_content;
-    case IMAGE_FORMAT_A1RGB5:  return conv_a1rgb5_to_rgba_content;
-    case IMAGE_FORMAT_X1RGB5:  return conv_a1rgb5_to_rgba_content;
-    case IMAGE_FORMAT_ARGB4:   return conv_argb4_to_rgba_content;
-    case IMAGE_FORMAT_XRGB4:   return conv_argb4_to_rgba_content;
-    case IMAGE_FORMAT_AR30:    return conv_ar30_to_rgba_content;
-    case IMAGE_FORMAT_AB30:    return conv_ab30_to_rgba_content;
-    case IMAGE_FORMAT_ARGB64:  return conv_argb64_to_rgba_content;
-    case IMAGE_FORMAT_ABGR64:  return conv_abgr64_to_rgba_content;
+    // --- Grayscale ---
+    case PixelFormat::GRAY8:  return conv_y8_to_rgba_content;
+    case PixelFormat::GRAY16: return conv_y16_to_rgba_content;
 
-        // --- Grayscale ---
-    case IMAGE_FORMAT_Y8:
-    case IMAGE_FORMAT_Y800:
-        return conv_y8_to_rgba_content;
-    case IMAGE_FORMAT_Y16: return conv_y16_to_rgba_content;
+    // --- Packed YUV (usampler2D) ---
+    case PixelFormat::YUY2: return conv_yuy2_to_rgba_content;
 
-        // --- Packed YUV (single texture) ---
-    case IMAGE_FORMAT_YUV:  return conv_yuv_to_rgba_content;
-    case IMAGE_FORMAT_AYUV: return conv_ayuv_to_rgba_content;
-    case IMAGE_FORMAT_YUY2: return conv_yuy2_to_rgba_content;
-    case IMAGE_FORMAT_VYUY: return conv_vyuy_to_rgba_content;
-    case IMAGE_FORMAT_YVYU: return conv_yvyu_to_rgba_content;
-    case IMAGE_FORMAT_Y410: return conv_y410_to_rgba_content;
-    case IMAGE_FORMAT_Y416: return conv_y416_to_rgba_content;
-
-        // --- Multi-texture YUV ---
-    case IMAGE_FORMAT_NV12: return conv_nv12_to_rgba_content;
-    case IMAGE_FORMAT_NV21: return conv_nv21_to_rgba_content;
-    case IMAGE_FORMAT_NV16: return conv_nv16_to_rgba_content;
-    case IMAGE_FORMAT_NV61: return conv_nv61_to_rgba_content;
-    case IMAGE_FORMAT_NV11: return conv_nv11_to_rgba_content;
-    case IMAGE_FORMAT_P010: return conv_p010_to_rgba_content;
-    case IMAGE_FORMAT_P016: return conv_p016_to_rgba_content;
-    case IMAGE_FORMAT_I420: return conv_i420_to_rgba_content;
-    case IMAGE_FORMAT_YV12: return conv_yv12_to_rgba_content;
-    case IMAGE_FORMAT_444P: return conv_444p_to_rgba_content;
-    case IMAGE_FORMAT_YV24: return conv_yv24_to_rgba_content;
-    case IMAGE_FORMAT_422V: return conv_422v_to_rgba_content;
-    case IMAGE_FORMAT_411P: return conv_411p_to_rgba_content;
-    case IMAGE_FORMAT_411R: return conv_411r_to_rgba_content;
-    case IMAGE_FORMAT_P208: return conv_p208_to_rgba_content;
-    case IMAGE_FORMAT_I010: return conv_i010_to_rgba_content;
-    case IMAGE_FORMAT_RGBP: return conv_rgbp_to_rgba_content;
-    case IMAGE_FORMAT_BGRP: return conv_bgrp_to_rgba_content;
-    case IMAGE_FORMAT_YV32: return conv_yv32_to_rgba_content;
-
-        // --- RAW Bayer ---
-    case IMAGE_FORMAT_BAYER8_RGGB: return conv_bayer8_rggb_to_rgba_content;
-    case IMAGE_FORMAT_BAYER8_GRBG: return conv_bayer8_grbg_to_rgba_content;
-    case IMAGE_FORMAT_BAYER8_BGGR: return conv_bayer8_bggr_to_rgba_content;
-    case IMAGE_FORMAT_BAYER8_GBRG: return conv_bayer8_gbrg_to_rgba_content;
-    case IMAGE_FORMAT_BAYER10_RGGB: return conv_bayer10_rggb_to_rgba_content;
-    case IMAGE_FORMAT_BAYER10_GRBG: return conv_bayer10_grbg_to_rgba_content;
-    case IMAGE_FORMAT_BAYER10_BGGR: return conv_bayer10_bggr_to_rgba_content;
-    case IMAGE_FORMAT_BAYER10_GBRG: return conv_bayer10_gbrg_to_rgba_content;
-    case IMAGE_FORMAT_BAYER12_RGGB: return conv_bayer12_rggb_to_rgba_content;
-    case IMAGE_FORMAT_BAYER12_GRBG: return conv_bayer12_grbg_to_rgba_content;
-    case IMAGE_FORMAT_BAYER12_BGGR: return conv_bayer12_bggr_to_rgba_content;
-    case IMAGE_FORMAT_BAYER12_GBRG: return conv_bayer12_gbrg_to_rgba_content;
-    case IMAGE_FORMAT_BAYER16_RGGB: return conv_bayer16_rggb_to_rgba_content;
-    case IMAGE_FORMAT_BAYER16_GRBG: return conv_bayer16_grbg_to_rgba_content;
-    case IMAGE_FORMAT_BAYER16_BGGR: return conv_bayer16_bggr_to_rgba_content;
-    case IMAGE_FORMAT_BAYER16_GBRG: return conv_bayer16_gbrg_to_rgba_content;
+    // --- Multi-texture YUV ---
+    case PixelFormat::NV12: return conv_nv12_to_rgba_content;
+    case PixelFormat::NV21: return conv_nv21_to_rgba_content;
+    case PixelFormat::I420: return conv_i420_to_rgba_content;
+    case PixelFormat::P010: return conv_p010_to_rgba_content;
 
     default:
         return NULL;
@@ -536,12 +458,38 @@ static const char* selectShaderName(int format) {
 // Main convert entry point
 // ============================================================================
 
-bool GLFormatConverter::Convert(const unsigned char* data, int format,
-                                int width, int height,
-                                unsigned char* out, int dstFormat) {
+bool GLFormatConverter::Convert(const unsigned char* data, PixelFormat format,
+                                int width, int height, size_t srcStride,
+                                unsigned char* out, PixelFormat dstFormat,
+                                size_t dstStride) {
     lastError_.clear();
     if (!data || !out || width <= 0 || height <= 0) {
         lastError_ = "invalid format conversion arguments";
+        return false;
+    }
+
+    const FormatAttrs* srcAttrs = Describe(format);
+    if (srcAttrs == nullptr) {
+        lastError_ = std::string("unsupported source format: ")
+            + FormatName(format);
+        GlLog("GLFormatConverter: %s\n", lastError_.c_str());
+        return false;
+    }
+
+    // A padded stride is only meaningful for a single plane: for planar data the
+    // chroma planes sit directly behind the luma plane, so an arbitrary row pad
+    // would change every plane offset. Reject it instead of guessing.
+    if (srcStride != 0 && srcAttrs->planeCount > 1) {
+        lastError_ = std::string("padded source stride is not supported for ")
+            + FormatName(format) + " (planar formats require packed rows)";
+        GlLog("GLFormatConverter: %s\n", lastError_.c_str());
+        return false;
+    }
+    if (dstStride != 0 && Describe(dstFormat) != nullptr &&
+        Describe(dstFormat)->planeCount > 1) {
+        lastError_ = std::string("padded destination stride is not supported for ")
+            + FormatName(dstFormat) + " (planar formats require packed rows)";
+        GlLog("GLFormatConverter: %s\n", lastError_.c_str());
         return false;
     }
 
@@ -551,39 +499,39 @@ bool GLFormatConverter::Convert(const unsigned char* data, int format,
     OutputLayout layout = OutputLayout::Rgba;
     bool yuvDestination = false;
     switch (dstFormat) {
-    case IMAGE_FORMAT_RGBA:
+    case PixelFormat::RGBA8:
         layout = OutputLayout::Rgba;
         break;
-    case IMAGE_FORMAT_RGB24:
+    case PixelFormat::RGB8:
         layout = OutputLayout::Rgb24;
         break;
-    case IMAGE_FORMAT_NV12:
-    case IMAGE_FORMAT_P010:
-    case IMAGE_FORMAT_YUY2:
+    case PixelFormat::NV12:
+    case PixelFormat::P010:
+    case PixelFormat::YUY2:
         yuvDestination = true;
         break;
     default:
         lastError_ = std::string("unsupported destination format: ")
-            + MapFormatToString(dstFormat);
+            + FormatName(dstFormat);
         GlLog("GLFormatConverter: %s\n", lastError_.c_str());
         return false;
     }
 
     if (yuvDestination) {
-        if (format != IMAGE_FORMAT_RGBA && format != IMAGE_FORMAT_RGB24) {
+        if (format != PixelFormat::RGBA8 && format != PixelFormat::RGB8) {
             lastError_ = std::string("source format ")
-                + MapFormatToString(format)
+                + FormatName(format)
                 + " is not supported for YUV encoding "
-                  "(only RGBA/RGB24 are implemented)";
+                  "(only rgba8/rgb8 are implemented)";
             GlLog("GLFormatConverter: %s\n", lastError_.c_str());
             return false;
         }
-        const bool yuy2 = (dstFormat == IMAGE_FORMAT_YUY2);
+        const bool yuy2 = (dstFormat == PixelFormat::YUY2);
         const bool badWidth = (width % 2) != 0;
         const bool badHeight = !yuy2 && (height % 2) != 0;
         if (badWidth || badHeight) {
             lastError_ = std::string("invalid dimensions for ")
-                + MapFormatToString(dstFormat) + ": width"
+                + FormatName(dstFormat) + ": width"
                 + (badHeight ? " and height" : "") + " must be even";
             GlLog("GLFormatConverter: %s\n", lastError_.c_str());
             return false;
@@ -605,17 +553,17 @@ bool GLFormatConverter::Convert(const unsigned char* data, int format,
     // === DEBUG: check source data ===
     {
         GlLog("=== GLFormatConverter::Convert() entry ===\n");
-        GlLog("  format=%d size=%dx%d\n", format, width, height);
+        GlLog("  format=%s (%d) size=%dx%d stride=%zu\n", FormatName(format),
+              static_cast<int>(format), width, height, srcStride);
         GlLog("  src[0..15]: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
             (unsigned)data[0], (unsigned)data[1], (unsigned)data[2], (unsigned)data[3],
             (unsigned)data[4], (unsigned)data[5], (unsigned)data[6], (unsigned)data[7],
             (unsigned)data[8], (unsigned)data[9], (unsigned)data[10], (unsigned)data[11],
             (unsigned)data[12], (unsigned)data[13], (unsigned)data[14], (unsigned)data[15]);
         // Bound the scans by the actual source buffer size: not every format
-        // carries a chroma plane (Y8/BAYER8 are w*h bytes), so reading a UV
+        // carries a chroma plane (gray8/bayer8 are w*h bytes), so reading a UV
         // region unconditionally would over-read the caller's buffer.
-        const size_t srcBytes = static_cast<size_t>(Format::CalculateImageSize(
-            static_cast<unsigned>(width), static_cast<unsigned>(height), format));
+        const size_t srcBytes = TotalBytes(format, width, height);
         // Check if Y plane is all zeros
         bool yAllZero = true;
         for (size_t i = 0; i < srcBytes && yAllZero; i++)
@@ -649,7 +597,7 @@ bool GLFormatConverter::Convert(const unsigned char* data, int format,
     DeleteTextures();
 
     // Determine if this is a multi-texture format
-    PlaneDesc pd = getPlaneDesc(format, width, height);
+    PlaneDesc pd = getPlaneDesc(format, width, height, srcStride);
 
     perfUpload.Begin();
     if (pd.count > 0) {
@@ -659,8 +607,10 @@ bool GLFormatConverter::Convert(const unsigned char* data, int format,
             const void* planeData = data + p.offset;
             const unsigned int textureId =
                 (p.bpp == 1)
-                    ? UploadTexture8(planeData, p.width, p.height, p.channels)
-                    : UploadTexture16(planeData, p.width, p.height, p.channels);
+                    ? UploadTexture8(planeData, p.width, p.height, p.channels,
+                                     static_cast<size_t>(p.stride))
+                    : UploadTexture16(planeData, p.width, p.height, p.channels,
+                                      static_cast<size_t>(p.stride));
             if (textureId == 0) {
                 lastError_ = "failed to upload source plane";
                 return false;
@@ -668,80 +618,24 @@ bool GLFormatConverter::Convert(const unsigned char* data, int format,
         }
     }
     else {
-        // --- Single-texture path ---
-        switch (format) {
-        case IMAGE_FORMAT_RGB24:
-        case IMAGE_FORMAT_BGR24:
-            UploadTexture8(data, width, height, 3);
-            break;
-        case IMAGE_FORMAT_RGBA:
-        case IMAGE_FORMAT_BGRA:
-        case IMAGE_FORMAT_ARGB:
-        case IMAGE_FORMAT_ABGR:
-        case IMAGE_FORMAT_RGBX:
-        case IMAGE_FORMAT_BGRX:
-        case IMAGE_FORMAT_XRGB:
-        case IMAGE_FORMAT_XBGR:
-        case IMAGE_FORMAT_AYUV:
-            UploadTexture8(data, width, height, 4);
-            break;
-        case IMAGE_FORMAT_YUV:
-            // 24 bpp packed YUV444 (3 B/px).  Must match the 3-channel blend
-            // sampled by conv_yuv_to_rgba_content; a 4-channel upload over-reads.
-            UploadTexture8(data, width, height, 3);
-            break;
-        case IMAGE_FORMAT_RGB565:
-        case IMAGE_FORMAT_BGR565:
-        case IMAGE_FORMAT_A1RGB5:
-        case IMAGE_FORMAT_X1RGB5:
-        case IMAGE_FORMAT_ARGB4:
-        case IMAGE_FORMAT_XRGB4:
-            UploadTextureUI8(data, width, height, 2);
-            break;
-        case IMAGE_FORMAT_AR30:
-        case IMAGE_FORMAT_AB30:
-        case IMAGE_FORMAT_Y410:
-            UploadTextureUI8(data, width, height, 4);
-            break;
-        case IMAGE_FORMAT_ARGB64:
-        case IMAGE_FORMAT_ABGR64:
-        case IMAGE_FORMAT_Y416:
-            UploadTextureUI16(data, width, height, 4);
-            break;
-        case IMAGE_FORMAT_YUY2:
-        case IMAGE_FORMAT_VYUY:
-        case IMAGE_FORMAT_YVYU:
-            UploadTextureUI8(data, width / 2, height, 4);
-            break;
-        case IMAGE_FORMAT_Y8:
-        case IMAGE_FORMAT_Y800:
-        case IMAGE_FORMAT_BAYER8_RGGB:
-        case IMAGE_FORMAT_BAYER8_GRBG:
-        case IMAGE_FORMAT_BAYER8_BGGR:
-        case IMAGE_FORMAT_BAYER8_GBRG:
-            UploadTexture8(data, width, height, 1);
-            break;
-        case IMAGE_FORMAT_BAYER10_RGGB:
-        case IMAGE_FORMAT_BAYER10_GRBG:
-        case IMAGE_FORMAT_BAYER10_BGGR:
-        case IMAGE_FORMAT_BAYER10_GBRG:
-        case IMAGE_FORMAT_BAYER12_RGGB:
-        case IMAGE_FORMAT_BAYER12_GRBG:
-        case IMAGE_FORMAT_BAYER12_BGGR:
-        case IMAGE_FORMAT_BAYER12_GBRG:
-        case IMAGE_FORMAT_BAYER16_RGGB:
-        case IMAGE_FORMAT_BAYER16_GRBG:
-        case IMAGE_FORMAT_BAYER16_BGGR:
-        case IMAGE_FORMAT_BAYER16_GBRG:
-        case IMAGE_FORMAT_Y16:
-            UploadTexture16(data, width, height, 1);
-            break;
-        default:
-            lastError_ = "unsupported source format";
-            GlLog("GLFormatConverter: unsupported format %d \n", format);
-            return false;
+        // --- Single-texture path: channel count and sample size come straight
+        // from the format table, so adding a packed format never needs a new
+        // branch here.
+        const PlaneAttrs& p0 = srcAttrs->planes[0];
+        const int texWidth = std::max(1, width / p0.widthDiv);
+        const int texHeight = std::max(1, height / p0.heightDiv);
+        unsigned int textureId = 0;
+        if (srcAttrs->integerSampling) {
+            textureId = (p0.bytesPerChannel == 2)
+                ? UploadTextureUI16(data, texWidth, texHeight, p0.channels, srcStride)
+                : UploadTextureUI8(data, texWidth, texHeight, p0.channels, srcStride);
         }
-        if (textures_.empty()) {
+        else {
+            textureId = (p0.bytesPerChannel == 2)
+                ? UploadTexture16(data, texWidth, texHeight, p0.channels, srcStride)
+                : UploadTexture8(data, texWidth, texHeight, p0.channels, srcStride);
+        }
+        if (textureId == 0) {
             lastError_ = "failed to upload source texture";
             return false;
         }
@@ -750,7 +644,7 @@ bool GLFormatConverter::Convert(const unsigned char* data, int format,
 
     if (yuvDestination) {
         perfRender.Begin();
-        const bool ok = EncodeRgbToYuv(width, height, out, dstFormat);
+        const bool ok = EncodeRgbToYuv(width, height, out, dstFormat, dstStride);
         perfRender.End();
         ReportGpuTimer("gl.upload", perfUpload);
         ReportGpuTimer("gl.render", perfRender);
@@ -761,8 +655,9 @@ bool GLFormatConverter::Convert(const unsigned char* data, int format,
     // Select shader
     const char* fragShader = selectShaderName(format);
     if (!fragShader) {
-        lastError_ = "no conversion shader for source format";
-        GlLog("GLFormatConverter: no shader for format %d \n", format);
+        lastError_ = std::string("no conversion shader for source format: ")
+            + FormatName(format);
+        GlLog("GLFormatConverter: %s\n", lastError_.c_str());
         return false;
     }
 
@@ -803,48 +698,18 @@ bool GLFormatConverter::Convert(const unsigned char* data, int format,
         }
         // Set sampler uniforms based on format
         switch (format) {
-        case IMAGE_FORMAT_NV12:
-        case IMAGE_FORMAT_NV21:
-        case IMAGE_FORMAT_NV16:
-        case IMAGE_FORMAT_NV61:
-        case IMAGE_FORMAT_NV11:
-        case IMAGE_FORMAT_P010:
-        case IMAGE_FORMAT_P016:
-        case IMAGE_FORMAT_P208: // semi-planar 4:2:2
+        case PixelFormat::NV12:
+        case PixelFormat::NV21:
+        case PixelFormat::P010:
             shader.SetInt("uYtex", 0);
             shader.SetInt("uUVtex", 1);
             break;
-        case IMAGE_FORMAT_I420:
-        case IMAGE_FORMAT_444P:
-        case IMAGE_FORMAT_422V:
-        case IMAGE_FORMAT_411P:
-        case IMAGE_FORMAT_411R:
-        case IMAGE_FORMAT_I010:
+        case PixelFormat::I420:
             shader.SetInt("uYtex", 0);
             shader.SetInt("uUtex", 1);
             shader.SetInt("uVtex", 2);
             break;
-        case IMAGE_FORMAT_YV12:
-        case IMAGE_FORMAT_YV24: // plane order Y/V/U
-            shader.SetInt("uYtex", 0);
-            shader.SetInt("uVtex", 1);
-            shader.SetInt("uUtex", 2);
-            break;
-        case IMAGE_FORMAT_RGBP:
-            shader.SetInt("uRtex", 0);
-            shader.SetInt("uGtex", 1);
-            shader.SetInt("uBtex", 2);
-            break;
-        case IMAGE_FORMAT_BGRP:
-            shader.SetInt("uRtex", 2);
-            shader.SetInt("uGtex", 1);
-            shader.SetInt("uBtex", 0);
-            break;
-        case IMAGE_FORMAT_YV32:
-            shader.SetInt("uYtex", 0);
-            shader.SetInt("uVtex", 1);
-            shader.SetInt("uUtex", 2);
-            shader.SetInt("uAtex", 3);
+        default:
             break;
         }
     }
@@ -862,13 +727,19 @@ bool GLFormatConverter::Convert(const unsigned char* data, int format,
     quad_.Draw();
     perfRender.End();
 
-    // Read back FBO result. Force tightly-packed rows so non-multiple-of-4
-    // widths work for both RGBA (4 B/px) and RGB24 (3 B/px) targets.
+    // Read back FBO result. Force tightly-packed rows unless the caller asked
+    // for a padded stride, so non-multiple-of-4 widths work for both RGBA
+    // (4 B/px) and RGB8 (3 B/px) targets.
     perfRead.Begin();
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    const int packTexelBytes = (layout == OutputLayout::Rgb24) ? 3 : 4;
+    const int packRowLength = (dstStride != 0)
+        ? static_cast<int>(dstStride) / packTexelBytes : 0;
+    glPixelStorei(GL_PACK_ROW_LENGTH, packRowLength);
     glReadPixels(0, 0, width, height,
                  (layout == OutputLayout::Rgb24) ? GL_RGB : GL_RGBA,
                  GL_UNSIGNED_BYTE, out);
+    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
     dbg_check_gl_error("after glReadPixels()");
     perfRead.End();
 
@@ -895,51 +766,63 @@ const char* GlFormatLastError(void)
     return g_formatLastError.c_str();
 }
 
-size_t GlFormatConvertOutputSize(int width, int height, int dstFormat)
+size_t GlFormatConvertOutputSize(PixelFormat dst, int width, int height,
+                                 size_t dstStride)
 {
     if (width <= 0 || height <= 0)
         return 0;
-    const size_t pixels =
-        static_cast<size_t>(width) * static_cast<size_t>(height);
-    switch (dstFormat) {
-    case IMAGE_FORMAT_RGBA:
-        return pixels * 4;
-    case IMAGE_FORMAT_RGB24:
-        return pixels * 3;
-    case IMAGE_FORMAT_NV12:
+
+    size_t tight = 0;
+    switch (dst) {
+    case PixelFormat::RGBA8:
+        tight = static_cast<size_t>(width) * 4;
+        break;
+    case PixelFormat::RGB8:
+        tight = static_cast<size_t>(width) * 3;
+        break;
+    case PixelFormat::NV12:
+    case PixelFormat::P010:
         if ((width % 2) != 0 || (height % 2) != 0)
             return 0;
-        return pixels + pixels / 2;
-    case IMAGE_FORMAT_P010:
-        if ((width % 2) != 0 || (height % 2) != 0)
-            return 0;
-        return pixels * 3;
-    case IMAGE_FORMAT_YUY2:
+        tight = 0;  // planar: computed from the format table below
+        break;
+    case PixelFormat::YUY2:
         if ((width % 2) != 0)
             return 0;
-        return pixels * 2;
+        tight = static_cast<size_t>(width) * 2;
+        break;
     default:
         return 0;
     }
+
+    if (dst == PixelFormat::NV12 || dst == PixelFormat::P010) {
+        const size_t rowStride = dstStride != 0 ? dstStride : PlaneStride(dst, 0, width);
+        const size_t rows = static_cast<size_t>(height) +
+            static_cast<size_t>(height / 2);   // luma rows + chroma rows
+        return rowStride * rows;
+    }
+    if (dstStride != 0)
+        return dstStride * static_cast<size_t>(height);
+    return tight * static_cast<size_t>(height);
 }
 
-bool GlFormatConvertSupported(int srcFormat, int dstFormat)
+bool GlFormatConvertSupported(PixelFormat src, PixelFormat dst)
 {
     if (!GlGpuEnabled())
         return false;
-    if (dstFormat == IMAGE_FORMAT_NV12 || dstFormat == IMAGE_FORMAT_P010 ||
-        dstFormat == IMAGE_FORMAT_YUY2) {
-        return srcFormat == IMAGE_FORMAT_RGBA ||
-               srcFormat == IMAGE_FORMAT_RGB24;
+    if (dst == PixelFormat::NV12 || dst == PixelFormat::P010 ||
+        dst == PixelFormat::YUY2) {
+        return src == PixelFormat::RGBA8 || src == PixelFormat::RGB8;
     }
-    if (dstFormat != IMAGE_FORMAT_RGBA && dstFormat != IMAGE_FORMAT_RGB24)
+    if (dst != PixelFormat::RGBA8 && dst != PixelFormat::RGB8)
         return false;
-    return selectShaderName(srcFormat) != nullptr;
+    return selectShaderName(src) != nullptr;
 }
 
-int GlFormatConvert(const unsigned char* src, int srcFormat,
-                    int width, int height,
-                    unsigned char* dst, int dstFormat)
+int GlFormatConvert(const unsigned char* src, PixelFormat srcFormat,
+                    int width, int height, size_t srcStride,
+                    unsigned char* dst, PixelFormat dstFormat,
+                    size_t dstStride)
 {
     if (!GlGpuEnabled()) {
         g_formatLastError = "GPU acceleration is disabled";
@@ -951,14 +834,14 @@ int GlFormatConvert(const unsigned char* src, int srcFormat,
     }
 
     GLFormatConverter converter;
-    if (!converter.Convert(src, srcFormat, width, height, dst, dstFormat)) {
+    if (!converter.Convert(src, srcFormat, width, height, srcStride,
+                           dst, dstFormat, dstStride)) {
         g_formatLastError = converter.LastError();
         if (g_formatLastError.empty()) {
             char message[192];
             std::snprintf(message, sizeof(message),
                           "format conversion failed (src=%s, dst=%s, %dx%d)",
-                          MapFormatToString(srcFormat).c_str(),
-                          MapFormatToString(dstFormat).c_str(),
+                          FormatName(srcFormat), FormatName(dstFormat),
                           width, height);
             g_formatLastError = message;
         }

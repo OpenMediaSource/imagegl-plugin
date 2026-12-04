@@ -5,7 +5,7 @@
 #include "glrender.h"
 #include "shaderloader.h"
 #include "shaders_string.h"
-#include "imageformat.h"
+#include "imageformat_internal.h"
 #include "gl_debug.h"
 
 #include <glad/glad.h>
@@ -190,7 +190,7 @@ size_t GlSdr2HdrConvertOutputSize(int width, int height)
     return pixels * 3 * sizeof(uint16_t);
 }
 
-int GlSdr2HdrConvert(const unsigned char* src, int srcFormat,
+int GlSdr2HdrConvert(const unsigned char* src, PixelFormat srcFormat,
                  int width, int height, unsigned char* dst)
 {
     if (!GlGpuEnabled()) {
@@ -210,16 +210,16 @@ int GlSdr2HdrConvert(const unsigned char* src, int srcFormat,
 
     std::vector<unsigned char> converted;
     const unsigned char* rgbaSrc = src;
-    bool sourceIsRgba = (srcFormat == Format::IMAGE_FORMAT_RGBA);
-    const bool sourceIsRgb = (srcFormat == Format::IMAGE_FORMAT_RGB24);
+    bool sourceIsRgba = (srcFormat == PixelFormat::RGBA8);
+    const bool sourceIsRgb = (srcFormat == PixelFormat::RGB8);
 
     if (!sourceIsRgba && !sourceIsRgb) {
         const size_t rgbaSize =
             static_cast<size_t>(width) *
             static_cast<size_t>(height) * 4;
         converted.resize(rgbaSize);
-        if (GlFormatConvert(src, srcFormat, width, height,
-                            converted.data(), Format::IMAGE_FORMAT_RGBA) != 0) {
+        if (GlFormatConvert(src, srcFormat, width, height, 0,
+                            converted.data(), PixelFormat::RGBA8, 0) != 0) {
             std::string error = "source format conversion failed";
             const char* detail = GlFormatLastError();
             if (detail != nullptr && detail[0] != '\0') {

@@ -3,8 +3,9 @@ cmake_minimum_required(VERSION 3.16)
 project(imagegl-plugin LANGUAGES CXX)
 
 # Standalone OpenGL acceleration library (ImageGL), moved out of ImageViewer.
-# Consumes its own glad/glfw third-party copies and a small vendored slice of
-# ImageViewLib core (imageformat / imagecolormatrix / perfstat / log).
+# Consumes its own glad/glfw third-party copies. It is self-contained: no
+# ImageViewLib dependency, and it defines its own pixel-format vocabulary
+# (src/imageformat_internal.h) rather than sharing the application's enum.
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -74,22 +75,18 @@ add_custom_command(
 file(GLOB OPENGL_SRC CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/*.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/utils/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/utils/*.h
 )
 list(REMOVE_ITEM OPENGL_SRC ${SHADER_STRING_SOURCE})
 # The plugin entry point is compiled only into the shared plugin target.
 list(REMOVE_ITEM OPENGL_SRC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/imagegl_plugin_entry.cpp)
 
-# Vendored ImageViewLib core slice must be compiled into ImageGL so the archive
-# is self-contained (no ImageViewLib link required by consumers).
-file(GLOB IMAGECORE_SRC CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imagecore/*.cpp
-)
-
-add_library(ImageGL STATIC ${OPENGL_SRC} ${IMAGECORE_SRC} ${SHADER_STRING_SOURCE})
+add_library(ImageGL STATIC ${OPENGL_SRC} ${SHADER_STRING_SOURCE})
 target_include_directories(ImageGL PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
-    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imagecore
+    ${CMAKE_CURRENT_SOURCE_DIR}/utils
 )
 target_link_libraries(ImageGL PUBLIC glad glfw)
 
