@@ -1,3 +1,10 @@
 build/
 out/
 *.user
+
+# licchk signing material: the private key, signed licenses and the CLI built
+# from third_party/licchk must never be committed (see third_party/licchk/VENDOR.md).
+licchk.key
+*.lic
+third_party/licchk/licchk.exe
+third_party/licchk/*.obj

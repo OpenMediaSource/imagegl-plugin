@@ -28,6 +28,7 @@
 #include "glsdr2hdr.h"
 #include "glwatermark.h"
 #include "imageformat_internal.h"
+#include "license_check.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -530,6 +531,14 @@ namespace
             return IVP_STATUS_INVALID_ARGUMENT;
 
         IvpStatus status = IVP_STATUS_UNSUPPORTED;
+        // License gate. Kept at INVOKE rather than create: the SDK has no
+        // "not authorized" status and a failed create only surfaces to the host
+        // as a generic load failure, so refusing here keeps the reason visible
+        // in error_text and lets the app fall back per image instead of
+        // dropping the plugin.
+        if (!ImageGL::LicenseIsValid())
+            return Fail(response, IVP_STATUS_NOT_AVAILABLE,
+                ImageGL::LicenseLastError());
         if (request->opcode != IVP_OP_FORMAT_CONVERT)
         {
             status = RequireTightRows(request, response);

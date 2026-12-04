@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(imagegl-plugin LANGUAGES CXX)
+project(imagegl-plugin LANGUAGES C CXX)
 
 # Standalone OpenGL acceleration library (ImageGL), moved out of ImageViewer.
 # Consumes its own glad/glfw third-party copies. It is self-contained: no
@@ -79,9 +79,12 @@ file(GLOB OPENGL_SRC CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/utils/*.h
 )
 list(REMOVE_ITEM OPENGL_SRC ${SHADER_STRING_SOURCE})
-# The plugin entry point is compiled only into the shared plugin target.
+# The plugin entry point and its license gate are compiled only into the shared
+# plugin target: the gate drags in the licchk single-header RSA code, which the
+# plain ImageGL archive has no use for.
 list(REMOVE_ITEM OPENGL_SRC
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/imagegl_plugin_entry.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/imagegl_plugin_entry.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/license_check.cpp)
 
 add_library(ImageGL STATIC ${OPENGL_SRC} ${SHADER_STRING_SOURCE})
 target_include_directories(ImageGL PUBLIC
@@ -101,11 +104,37 @@ endif()
 set(IMAGE_PLUGIN_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../image-plugin-sdk"
     CACHE PATH "image-plugin-sdk checkout")
 
-add_library(imagegl_plugin SHARED src/imagegl_plugin_entry.cpp)
+# Runtime license gate. On by default: every INVOKE requires a licchk-signed
+# license next to the DLL (or at $IMAGEGL_LICENSE_FILE). Turn it off for local
+# development builds, which compiles the whole check out of the binary.
+option(IMAGEGL_LICENSE_ENFORCE
+    "Require a valid licchk license before the plugin serves INVOKE calls" ON)
+
+set(LICCHK_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/licchk)
+
+add_library(imagegl_plugin SHARED
+    src/imagegl_plugin_entry.cpp
+    src/license_check.cpp
+    src/licchk_bridge.c)
 target_include_directories(imagegl_plugin PRIVATE
     ${IMAGE_PLUGIN_SDK_DIR}/include)
 target_compile_definitions(imagegl_plugin PRIVATE IVP_PLUGIN_BUILD)
 target_link_libraries(imagegl_plugin PRIVATE ImageGL glad glfw)
+
+if(IMAGEGL_LICENSE_ENFORCE)
+    target_include_directories(imagegl_plugin PRIVATE ${LICCHK_DIR})
+    # third_party/licchk stays byte-identical to upstream, so the two build
+    # accommodations live here instead of in the sources: the header is C++
+    # incompatible and uses a GCC-only spelling, so the bridge is compiled as C
+    # with __inline__ aliased, and its warnings are muted.
+    if(MSVC)
+        set_source_files_properties(src/licchk_bridge.c PROPERTIES
+            COMPILE_DEFINITIONS "__inline__=inline"
+            COMPILE_OPTIONS "/w")
+    endif()
+else()
+    target_compile_definitions(imagegl_plugin PRIVATE IMAGEGL_LICENSE_ENFORCE=0)
+endif()
 
 if(WIN32)
     target_link_libraries(imagegl_plugin PRIVATE opengl32 gdi32 dwmapi)
