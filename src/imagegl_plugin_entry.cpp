@@ -188,6 +188,33 @@ namespace
         const PixelFormat dstFormat = ToPixelFormat(out->desc.format);
         if (srcFormat == PixelFormat::Unknown || dstFormat == PixelFormat::Unknown)
             return Fail(response, IVP_STATUS_UNSUPPORTED, "unsupported format");
+        if (in->desc.width <= 0 || in->desc.height <= 0)
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT,
+                "source buffer has no dimensions");
+        if (out->desc.width != in->desc.width ||
+            out->desc.height != in->desc.height)
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT,
+                "buffer dimensions differ");
+
+        // Size the destination before writing: the caller's buffer is the only
+        // bound on the write, so a too-small buffer would otherwise be
+        // overflowed in place (the sandbox cannot check it).
+        const size_t need = ImageGL::GlFormatConvertOutputSize(dstFormat,
+            in->desc.width, in->desc.height, 0);
+        if (need == 0)
+            return Fail(response, IVP_STATUS_UNSUPPORTED,
+                "unsupported dimensions for the destination format");
+        const size_t capacity = out->desc.size != 0 ? out->desc.size : need;
+        if (capacity < need)
+        {
+            char message[160];
+            std::snprintf(message, sizeof(message),
+                "output buffer too small (need %llu bytes, got %llu)",
+                static_cast<unsigned long long>(need),
+                static_cast<unsigned long long>(capacity));
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT, message);
+        }
+
         if (ImageGL::GlFormatConvert(
                 static_cast<const unsigned char*>(in->data), srcFormat,
                 in->desc.width, in->desc.height, in->desc.stride,
