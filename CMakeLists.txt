@@ -3,12 +3,14 @@ cmake_minimum_required(VERSION 3.16)
 project(imagegl-plugin LANGUAGES C CXX)
 
 # Standalone OpenGL acceleration library (ImageGL), moved out of ImageViewer.
-# glad, GLFW and licchk are git submodules (see .gitmodules and
-# third_party/README.md); licchk keeps its upstream configuration block and the
+# glad, GLFW, licchk and image-plugin-sdk are git submodules (see .gitmodules and
+# third_party/README.md). image-plugin-sdk publishes the ImageGL stage API and
+# the plugin ABI, so this repository implements the declarations instead of
+# carrying a copy of them; licchk keeps its upstream configuration block and the
 # plugin's license magic and public key are spliced in at configure time. The
 # library is self-contained: no ImageViewLib dependency, and it defines its own
-# pixel-format vocabulary (src/imageformat_internal.h) rather than sharing the
-# application's enum.
+# pixel-format vocabulary (ImageGL::PixelFormat, from the SDK) rather than
+# sharing the application's enum.
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -111,7 +113,7 @@ target_include_directories(ImageGL PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/utils
 )
-target_link_libraries(ImageGL PUBLIC glad glfw)
+target_link_libraries(ImageGL PUBLIC glad glfw ImagePluginSdk)
 
 # Platform-specific: GLFW needs these on Linux
 if(UNIX)
@@ -119,10 +121,13 @@ if(UNIX)
 endif()
 
 # --- Out-of-process plugin shared library (image-plugin-sdk ABI v2) ---
-# The host loads this DLL through ivplugin-host. Point IMAGE_PLUGIN_SDK_DIR at a
-# checkout of the image-plugin-sdk repository (sibling checkout by default).
-set(IMAGE_PLUGIN_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../image-plugin-sdk"
-    CACHE PATH "image-plugin-sdk checkout")
+# The host loads this DLL through ivplugin-host. image-plugin-sdk is a submodule
+# and is also the single declaration site for the ImageGL stage API, so it is
+# consumed as a subdirectory: linking its INTERFACE target is what puts
+# <imagegl/...> and <imageplugin/...> on the include path.
+imagegl_require_submodule(image-plugin-sdk include/imageplugin/plugin.h)
+add_subdirectory(${IMAGEGL_THIRD_PARTY}/image-plugin-sdk
+    ${CMAKE_CURRENT_BINARY_DIR}/image-plugin-sdk EXCLUDE_FROM_ALL)
 
 # Runtime license gate. On by default: every INVOKE requires a licchk-signed
 # license next to the DLL (or at $IMAGEGL_LICENSE_FILE). Turn it off for local
@@ -149,8 +154,6 @@ add_library(imagegl_plugin SHARED
     src/imagegl_plugin_entry.cpp
     src/license_check.cpp
     ${LICCHK_SOURCES})
-target_include_directories(imagegl_plugin PRIVATE
-    ${IMAGE_PLUGIN_SDK_DIR}/include)
 target_compile_definitions(imagegl_plugin PRIVATE IVP_PLUGIN_BUILD)
 target_link_libraries(imagegl_plugin PRIVATE ImageGL glad glfw)
 

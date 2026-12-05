@@ -2,47 +2,29 @@
 #define IMAGEGL_FORMAT_INTERNAL_H
 
 // ============================================================================
-// The plugin's own pixel-format vocabulary and attributes.
+// Layout attributes for ImageGL::PixelFormat.
 //
-// This deliberately does NOT reuse ImageViewLib's Format::ImgFormat. That enum
-// is the application's dictionary (file formats, every YUV sub-sampling, Bayer
-// patterns, packed RGB variants); the GPU path only ever handles a handful of
-// layouts, and any other format is converted on the application side before the
-// pixels are handed over. Keeping our own enum here means:
+// PixelFormat itself is published by image-plugin-sdk (imagegl/pixelformat.h)
+// because every ImageGL stage signature names it and third-party consumers need
+// the vocabulary; this header only adds what the GPU pipeline needs to turn a
+// layout into plane sizes - divisors, bit depth, bytes per channel - and stays
+// internal to the plugin.
 //
-//   * adding a format to ImageViewer never requires touching this plugin;
-//   * the plugin declares exactly what it supports, and anything else is
-//     rejected with a clear error instead of being silently mis-rendered.
-//
-// The numeric values mirror image-plugin-sdk's IVP_FORMAT_* constants so the
-// wire mapping in imagegl_plugin_entry.cpp is a checked cast. The static
-// asserts that keep the two in sync live there, where both headers exist -
-// ImageGL itself must not depend on the plugin SDK.
+// The enum deliberately does NOT reuse ImageViewer's Format::ImgFormat. That
+// enum is the application's dictionary (file formats, every YUV sub-sampling,
+// Bayer patterns, packed RGB variants); the GPU path only ever handles a handful
+// of layouts, and any other format is converted on the application side before
+// the pixels are handed over. Keeping a separate enum means adding a format to
+// ImageViewer never requires touching this plugin, and anything unsupported is
+// rejected with a clear error instead of being silently mis-rendered.
 // ============================================================================
+
+#include <imagegl/pixelformat.h>
 
 #include <cstddef>
 
 namespace ImageGL
 {
-
-enum class PixelFormat : int
-{
-    Unknown = 0,
-
-    RGBA8 = 1,     // 4 components x 8 bit, packed
-    RGB8 = 2,      // 3 components x 8 bit, packed
-    BGRA8 = 3,
-    BGR8 = 4,
-    GRAY8 = 5,     // 1 x 8 bit
-    GRAY16 = 6,    // 1 x 16 bit
-
-    NV12 = 16,     // Y plane + interleaved UV, 4:2:0, 8 bit per sample
-    NV21 = 17,     // same layout, V before U
-    I420 = 18,     // Y / U / V planes, 4:2:0, 8 bit
-    YUY2 = 19,     // packed 4:2:2: Y0 U Y1 V
-    P010 = 20,     // 10 bit 4:2:0 stored in 16 bit containers
-    RGB10LE = 21,  // packed 3 x 10 bit in 16 bit LE containers (HDR10 output)
-};
 
 // One plane of a format. Chroma planes are described by their divisors, so the
 // converter can derive plane sizes without a per-format switch.

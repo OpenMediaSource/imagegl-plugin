@@ -20,6 +20,7 @@ present but empty, instead of reporting a missing header later.
 | `third_party/glfw` | https://gitee.com/open-linux/glfw.git | `b00e6a8a88ad1b60c0a045e696301deb92c9a13e` |
 | `third_party/glad` | https://gitee.com/open-linux/glad.git | `bee35e3e75ae775b6de7def48629c1e48c45b55b` |
 | `third_party/licchk` | https://gitee.com/open-linux/licchk.git | `985ece4f1f025f5052bc7bd1e511d2b679580408` |
+| `third_party/image-plugin-sdk` | https://gitee.com/OpenMedia/image-plugin-sdk.git | `ca13dee2b5deddd6d797b5b607b0f881cc5be529` |
 
 `glfw` is upstream master past 3.4 (`project(GLFW VERSION 3.5.0)`); `glad` holds
 the generated 0.1.36 GL 3.3 core output (headers plus `src/glad.c`), so nothing
@@ -28,6 +29,14 @@ generates it during the build; `licchk` is a straight mirror of
 
 The pins match `ThirdParty/glfw` and `ThirdParty/glad` in the ImageViewer
 repository, which is why the two copies build identically.
+
+`image-plugin-sdk` is not third-party code: it is the contract this plugin
+implements. It owns the plugin ABI (`imageplugin/`) *and* the ImageGL stage API
+(`imagegl/`), which is why `src/` carries no copy of those declarations. Its pin
+must stay equal to the submodule pin in the ImageViewer repository
+(`ImageViewApp/plugins/image-plugin-sdk`): the host and the plugin speak one wire
+format, and a skew between the two shows up as a rejected handshake at runtime
+rather than a build error.
 
 Never edit a submodule in place: the change is not part of this repository, so
 `git submodule update` silently discards it. Carry local customisation in this

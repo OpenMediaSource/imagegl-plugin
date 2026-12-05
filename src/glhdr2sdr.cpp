@@ -1,6 +1,6 @@
-#include "glhdr2sdr.h"
-#include "glbackend.h"
-#include "glheadless.h"
+#include <imagegl/glhdr2sdr.h>
+#include <imagegl/glbackend.h>
+#include <imagegl/glheadless.h>
 #include "glrender.h"
 #include "shaderloader.h"
 #include "shaders_string.h"

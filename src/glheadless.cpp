@@ -1,5 +1,5 @@
-#include "glheadless.h"
-#include "glbackend.h"
+#include <imagegl/glheadless.h>
+#include <imagegl/glbackend.h>
 #include "gl_debug.h"
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>

@@ -1,7 +1,7 @@
 #ifndef GLCONFIG_INTERNAL_H
 #define GLCONFIG_INTERNAL_H
 
-#include "glbackend.h"
+#include <imagegl/glbackend.h>
 
 #include <string>
 #include <vector>

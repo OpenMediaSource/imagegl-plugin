@@ -17,16 +17,16 @@
 #include "imageplugin/configs.h"
 #include "imageplugin/plugin.h"
 
-#include "glbackend.h"
-#include "gldeblur.h"
-#include "gldenoise.h"
-#include "glformattrans.h"
-#include "glhdr2sdr.h"
-#include "glpostprocess.h"
-#include "glrestore.h"
-#include "glscale.h"
-#include "glsdr2hdr.h"
-#include "glwatermark.h"
+#include <imagegl/glbackend.h>
+#include <imagegl/gldeblur.h>
+#include <imagegl/gldenoise.h>
+#include <imagegl/glformattrans.h>
+#include <imagegl/glhdr2sdr.h>
+#include <imagegl/glpostprocess.h>
+#include <imagegl/glrestore.h>
+#include <imagegl/glscale.h>
+#include <imagegl/glsdr2hdr.h>
+#include <imagegl/glwatermark.h>
 #include "imageformat_internal.h"
 #include "license_check.h"
 

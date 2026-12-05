@@ -1,4 +1,4 @@
-#include "glbackend.h"
+#include <imagegl/glbackend.h>
 
 #include <atomic>
 

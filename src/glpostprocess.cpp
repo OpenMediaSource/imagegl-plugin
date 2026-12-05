@@ -1,7 +1,7 @@
-#include "glpostprocess.h"
+#include <imagegl/glpostprocess.h>
 #include "anime4k_pipeline.h"
 #include "glconfig_internal.h"
-#include "glheadless.h"
+#include <imagegl/glheadless.h>
 #include "gl_debug.h"
 #include "perfstat.h"
 

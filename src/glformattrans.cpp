@@ -1,6 +1,6 @@
-#include "glformattrans.h"
-#include "glbackend.h"
-#include "glheadless.h"
+#include <imagegl/glformattrans.h>
+#include <imagegl/glbackend.h>
+#include <imagegl/glheadless.h>
 #include "glrender.h"
 #include "gputimer.h"
 #include "shaderloader.h"

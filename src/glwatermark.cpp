@@ -1,8 +1,8 @@
-#include "glwatermark.h"
+#include <imagegl/glwatermark.h>
 
 #include "anime4k_pipeline.h"
 #include "glconfig_internal.h"
-#include "glheadless.h"
+#include <imagegl/glheadless.h>
 #include "gl_debug.h"
 #include "watermark_text.h"
 
