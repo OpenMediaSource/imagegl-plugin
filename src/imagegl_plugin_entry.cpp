@@ -1,4 +1,4 @@
-// ImageGL plugin entry point: implements imageplugin/plugin.h (ABI v2).
+// ImageGL plugin entry point: implements imageplugin/plugin.h (ABI v1, SDK 1.0.0).
 //
 // The host loads this DLL through ivplugin-host. Every INVOKE maps an opcode +
 // fixed C config (imageplugin/configs.h) + buffers to the existing ImageGL C++
@@ -637,7 +637,7 @@ namespace
     };
 } // namespace
 
-extern "C" IVP_PLUGIN_EXPORT const IvpPluginApi* ivPluginGetApiV2(
+extern "C" IVP_PLUGIN_EXPORT const IvpPluginApi* ivPluginGetApiV1(
     uint32_t hostAbiVersion)
 {
     if (hostAbiVersion < IVP_PLUGIN_ABI_VERSION)

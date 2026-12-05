@@ -20,7 +20,7 @@ present but empty, instead of reporting a missing header later.
 | `third_party/glfw` | https://gitee.com/open-linux/glfw.git | `b00e6a8a88ad1b60c0a045e696301deb92c9a13e` |
 | `third_party/glad` | https://gitee.com/open-linux/glad.git | `bee35e3e75ae775b6de7def48629c1e48c45b55b` |
 | `third_party/licchk` | https://gitee.com/open-linux/licchk.git | `985ece4f1f025f5052bc7bd1e511d2b679580408` |
-| `third_party/image-plugin-sdk` | https://gitee.com/OpenMedia/image-plugin-sdk.git | `ca13dee2b5deddd6d797b5b607b0f881cc5be529` |
+| `third_party/image-plugin-sdk` | https://gitee.com/OpenMedia/image-plugin-sdk.git | `43caf9ab411c366f559714bcacf2b5d8e9a4ae13` |
 
 `glfw` is upstream master past 3.4 (`project(GLFW VERSION 3.5.0)`); `glad` holds
 the generated 0.1.36 GL 3.3 core output (headers plus `src/glad.c`), so nothing
@@ -37,6 +37,11 @@ must stay equal to the submodule pin in the ImageViewer repository
 (`ImageViewApp/plugins/image-plugin-sdk`): the host and the plugin speak one wire
 format, and a skew between the two shows up as a rejected handshake at runtime
 rather than a build error.
+
+The pinned SDK is release **1.0.0**: wire protocol v1, plugin ABI v1, single
+entry point `ivPluginGetApiV1` (tag `sdk-v1.0.0`). The plugin exports exactly
+that symbol; a host built against an older contract fails the handshake with a
+named error instead of silently degrading.
 
 Never edit a submodule in place: the change is not part of this repository, so
 `git submodule update` silently discards it. Carry local customisation in this
