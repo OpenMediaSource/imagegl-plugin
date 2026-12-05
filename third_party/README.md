@@ -1,0 +1,95 @@
+# third_party
+
+Third-party code is consumed as git submodules. Nothing under this directory is
+tracked by this repository any more: each subdirectory is a gitlink pinned to one
+commit, so a checkout has to fetch them explicitly.
+
+```sh
+git clone https://gitee.com/OpenMedia/imagegl-plugin.git
+cd imagegl-plugin
+git submodule update --init --recursive
+```
+
+`CMakeLists.txt` fails with an explicit message when one of these directories is
+present but empty, instead of reporting a missing header later.
+
+## Submodules
+
+| Path | Upstream | Pinned commit |
+| --- | --- | --- |
+| `third_party/glfw` | https://gitee.com/open-linux/glfw.git | `b00e6a8a88ad1b60c0a045e696301deb92c9a13e` |
+| `third_party/glad` | https://gitee.com/open-linux/glad.git | `bee35e3e75ae775b6de7def48629c1e48c45b55b` |
+| `third_party/licchk` | https://gitee.com/open-linux/licchk.git | `985ece4f1f025f5052bc7bd1e511d2b679580408` |
+
+`glfw` is upstream master past 3.4 (`project(GLFW VERSION 3.5.0)`); `glad` holds
+the generated 0.1.36 GL 3.3 core output (headers plus `src/glad.c`), so nothing
+generates it during the build; `licchk` is a straight mirror of
+`gitlab.com/bztsrc/licchk` at the same commit.
+
+The pins match `ThirdParty/glfw` and `ThirdParty/glad` in the ImageViewer
+repository, which is why the two copies build identically.
+
+Never edit a submodule in place: the change is not part of this repository, so
+`git submodule update` silently discards it. Carry local customisation in this
+repository instead.
+
+## Upgrading a submodule
+
+```sh
+git -C third_party/glfw fetch origin
+git -C third_party/glfw checkout <new-commit>
+git add third_party/glfw
+git commit -m "build(third_party): bump glfw to <new-commit>"
+```
+
+Then rebuild and run `ImageViewTest` from the ImageViewer repository, which
+exercises the plugin through the out-of-process host.
+
+## licchk
+
+`licchk` is a single-header RSA library: `licchk.h` carries both the
+implementation and a configuration block that `licchk genkey` rewrites with the
+project's license magic and public key. The submodule keeps the upstream
+placeholder (empty `LICMAGIC`, all-zero key), because those bytes identify this
+plugin and must survive submodule updates.
+
+The plugin's copy lives in `license/licchk_key.inc` and is spliced into a
+generated header:
+
+```
+third_party/licchk/licchk.h  +  license/licchk_key.inc
+        ->  <build>/licchk/licchk.h          (tools/gen_licchk_header.py)
+```
+
+`imagegl_plugin` compiles `src/licchk_bridge.c` against that generated header;
+the bridge code itself is unchanged because the header is picked up through the
+include path. The generation step only runs when `IMAGEGL_LICENSE_ENFORCE` is
+`ON`, which is the default.
+
+`license/licchk_key.inc` contains the *public* key only. The matching
+`licchk.key` is a private key and must never be committed - `.gitignore` covers
+it. Losing it means existing and future licenses can no longer be signed, so it
+is kept outside the repository; do not run `licchk genkey` again unless you
+intend to invalidate every license already issued, because it generates a new
+key pair.
+
+### Building the signing CLI
+
+The CLI (`third_party/licchk/licchk.c`) is not part of the build. Compile it
+outside the submodule so the checkout stays clean, against the *generated*
+header - `licchk verify` needs the same magic the plugin was built with:
+
+```sh
+cmake -S . -B build -A x64
+cmake --build build --target imagegl_plugin
+
+cmake -E copy third_party/licchk/licchk.c build/licchk/licchk.c
+cl /nologo /w /D__inline__=inline /Ibuild/licchk build/licchk/licchk.c /Fe:out/licchk.exe
+```
+
+Use `out/licchk.exe` from a VS developer prompt:
+
+```sh
+out/licchk.exe sign  path/to/imagegl_plugin.lic
+out/licchk.exe verify path/to/imagegl_plugin.lic
+```

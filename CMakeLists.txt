@@ -3,9 +3,12 @@ cmake_minimum_required(VERSION 3.16)
 project(imagegl-plugin LANGUAGES C CXX)
 
 # Standalone OpenGL acceleration library (ImageGL), moved out of ImageViewer.
-# Consumes its own glad/glfw third-party copies. It is self-contained: no
-# ImageViewLib dependency, and it defines its own pixel-format vocabulary
-# (src/imageformat_internal.h) rather than sharing the application's enum.
+# glad, GLFW and licchk are git submodules (see .gitmodules and
+# third_party/README.md); licchk keeps its upstream configuration block and the
+# plugin's license magic and public key are spliced in at configure time. The
+# library is self-contained: no ImageViewLib dependency, and it defines its own
+# pixel-format vocabulary (src/imageformat_internal.h) rather than sharing the
+# application's enum.
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,8 +23,24 @@ if(MSVC)
     add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
 endif()
 
+# --- Third-party submodules ---
+# glfw, glad and licchk are git submodules. When they were never fetched the
+# directory exists but is empty, and the failure would surface later as an
+# empty add_subdirectory() or a missing header, so check for a marker file and
+# name the command that fixes it.
+set(IMAGEGL_THIRD_PARTY ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
+
+macro(imagegl_require_submodule name marker)
+    if(NOT EXISTS "${IMAGEGL_THIRD_PARTY}/${name}/${marker}")
+        message(FATAL_ERROR
+            "third_party/${name} is empty: it is a git submodule that was not checked out.\n"
+            "Run: git submodule update --init --recursive")
+    endif()
+endmacro()
+
 # --- glad ---
-set(GLAD_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/glad)
+imagegl_require_submodule(glad src/glad.c)
+set(GLAD_DIR ${IMAGEGL_THIRD_PARTY}/glad)
 add_library(glad STATIC
     ${GLAD_DIR}/src/glad.c
 )
@@ -31,7 +50,8 @@ if(MSVC)
 endif()
 
 # --- GLFW ---
-set(GLFW_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/glfw)
+imagegl_require_submodule(glfw CMakeLists.txt)
+set(GLFW_DIR ${IMAGEGL_THIRD_PARTY}/glfw)
 set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -110,23 +130,51 @@ set(IMAGE_PLUGIN_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../image-plugin-sdk"
 option(IMAGEGL_LICENSE_ENFORCE
     "Require a valid licchk license before the plugin serves INVOKE calls" ON)
 
-set(LICCHK_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/licchk)
+set(LICCHK_DIR ${IMAGEGL_THIRD_PARTY}/licchk)
+# The submodule keeps the upstream placeholder configuration (empty LICMAGIC and
+# an all-zero key). The plugin's own magic and public key live in
+# license/licchk_key.inc and are spliced into a copy of the header under the
+# build tree, so upgrading licchk never touches that material.
+set(LICCHK_GEN_DIR ${CMAKE_CURRENT_BINARY_DIR}/licchk)
+
+# licchk_bridge.c is the only translation unit that needs the generated licchk
+# header, so it is compiled only when the gate is on: with the gate off the
+# plugin builds without licchk at all.
+set(LICCHK_SOURCES)
+if(IMAGEGL_LICENSE_ENFORCE)
+    set(LICCHK_SOURCES src/licchk_bridge.c)
+endif()
 
 add_library(imagegl_plugin SHARED
     src/imagegl_plugin_entry.cpp
     src/license_check.cpp
-    src/licchk_bridge.c)
+    ${LICCHK_SOURCES})
 target_include_directories(imagegl_plugin PRIVATE
     ${IMAGE_PLUGIN_SDK_DIR}/include)
 target_compile_definitions(imagegl_plugin PRIVATE IVP_PLUGIN_BUILD)
 target_link_libraries(imagegl_plugin PRIVATE ImageGL glad glfw)
 
 if(IMAGEGL_LICENSE_ENFORCE)
-    target_include_directories(imagegl_plugin PRIVATE ${LICCHK_DIR})
-    # third_party/licchk stays byte-identical to upstream, so the two build
-    # accommodations live here instead of in the sources: the header is C++
-    # incompatible and uses a GCC-only spelling, so the bridge is compiled as C
-    # with __inline__ aliased, and its warnings are muted.
+    imagegl_require_submodule(licchk licchk.h)
+    add_custom_command(
+        OUTPUT ${LICCHK_GEN_DIR}/licchk.h
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${LICCHK_GEN_DIR}
+        COMMAND ${SHADER_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_licchk_header.py
+            ${LICCHK_DIR}/licchk.h
+            ${CMAKE_CURRENT_SOURCE_DIR}/license/licchk_key.inc
+            ${LICCHK_GEN_DIR}/licchk.h
+        DEPENDS
+            ${LICCHK_DIR}/licchk.h
+            ${CMAKE_CURRENT_SOURCE_DIR}/license/licchk_key.inc
+            ${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_licchk_header.py
+        COMMENT "Generating the configured licchk header"
+    )
+    add_custom_target(licchk_header DEPENDS ${LICCHK_GEN_DIR}/licchk.h)
+    add_dependencies(imagegl_plugin licchk_header)
+    target_include_directories(imagegl_plugin PRIVATE ${LICCHK_GEN_DIR})
+    # The two build accommodations live here instead of in the sources: the
+    # header is C++ incompatible and uses a GCC-only spelling, so the bridge is
+    # compiled as C with __inline__ aliased, and its warnings are muted.
     if(MSVC)
         set_source_files_properties(src/licchk_bridge.c PROPERTIES
             COMPILE_DEFINITIONS "__inline__=inline"

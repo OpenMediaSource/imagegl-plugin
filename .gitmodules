@@ -4,3 +4,6 @@
 [submodule "third_party/glad"]
 	path = third_party/glad
 	url = https://gitee.com/open-linux/glad.git
+[submodule "third_party/licchk"]
+	path = third_party/licchk
+	url = https://gitee.com/open-linux/licchk.git
