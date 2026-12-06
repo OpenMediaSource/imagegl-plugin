@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(imagegl-plugin LANGUAGES C CXX)
+project(imagegl-plugin VERSION 1.0.0 LANGUAGES C CXX)
 
 # Standalone OpenGL acceleration library (ImageGL), moved out of ImageViewer.
 # glad, GLFW, licchk and image-plugin-sdk are git submodules (see .gitmodules and
@@ -195,3 +195,53 @@ elseif(UNIX)
 endif()
 
 set_target_properties(imagegl_plugin PROPERTIES OUTPUT_NAME "imagegl_plugin")
+
+# Release builds ship a signed license next to the DLL, signed with the key
+# managed in this repository (license/licchk.key.v1.0.0), so a published Release
+# works on a clean machine without a separate signing step. The scratch copy of
+# the key lives only for the duration of the signing command.
+set(IMAGEGL_LICENSE_KEY
+    "${CMAKE_CURRENT_SOURCE_DIR}/license/licchk.key.v1.0.0"
+    CACHE FILEPATH "Private key that signs the bundled Release license")
+set(IMAGEGL_LICCHK_EXE
+    "${CMAKE_CURRENT_SOURCE_DIR}/out/licchk.exe"
+    CACHE FILEPATH "licchk CLI used to sign the bundled Release license")
+set(IMAGEGL_LICENSE_PRODUCT
+    "imagegl-plugin"
+    CACHE STRING "Product tag the bundled Release license carries")
+set(IMAGEGL_LICENSE_LICENSEE
+    "ImageGL Release"
+    CACHE STRING "Licensee recorded in the bundled Release license")
+if(IMAGEGL_LICENSE_ENFORCE)
+    add_custom_command(TARGET imagegl_plugin POST_BUILD
+        COMMAND ${CMAKE_COMMAND}
+            "-DCFG=$<CONFIG>"
+            "-DKEY_FILE=${IMAGEGL_LICENSE_KEY}"
+            "-DLICCHK_EXE=${IMAGEGL_LICCHK_EXE}"
+            "-DDEST_DIR=$<TARGET_FILE_DIR:imagegl_plugin>"
+            "-DPRODUCT=${IMAGEGL_LICENSE_PRODUCT}"
+            "-DLICENSEE=${IMAGEGL_LICENSE_LICENSEE}"
+            "-DVERSION=${PROJECT_VERSION}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/sign_release_license.cmake"
+        COMMENT "Signing the Release license"
+        VERBATIM)
+endif()
+
+# Additionally bundle any licenses signed for customers from IMAGEGL_LICENSE_DIR
+# (default license/issued). This runs after the default license, so a customer
+# license named imagegl_plugin.lic replaces the bundled one. The private key is
+# never copied: only *.lic files from that directory are considered.
+set(IMAGEGL_LICENSE_DIR
+    "${CMAKE_CURRENT_SOURCE_DIR}/license/issued"
+    CACHE PATH "Directory containing signed .lic files to copy into Release output")
+if(IMAGEGL_LICENSE_DIR)
+    get_filename_component(_imagegl_license_dir_abs "${IMAGEGL_LICENSE_DIR}" ABSOLUTE)
+    add_custom_command(TARGET imagegl_plugin POST_BUILD
+        COMMAND ${CMAKE_COMMAND}
+            "-DCFG=$<CONFIG>"
+            "-DSRC_DIR=${_imagegl_license_dir_abs}"
+            "-DDEST_DIR=$<TARGET_FILE_DIR:imagegl_plugin>"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/bundle_release_licenses.cmake"
+        COMMENT "Copying signed licenses into Release output"
+        VERBATIM)
+endif()

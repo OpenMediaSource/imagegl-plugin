@@ -1,0 +1,71 @@
+# Sign the license that ships with a Release build.
+#
+# Release artifacts must arrive with a usable license, otherwise the plugin
+# refuses every INVOKE on a clean machine. The private key is repository-managed
+# (license/licchk.key.v1.0.0) so a Release build can produce the license without
+# a separate manual signing step. Outside Release this script does nothing.
+#
+# The CLI reads 'licchk.key' from its working directory, so the key is copied
+# into a scratch directory under a fixed name, used there, and deleted again -
+# the private key must never end up as a publishable build artifact.
+#
+# Inputs:
+#   CFG          build configuration ("Release" or "Debug"/"RelWithDebInfo"/...)
+#   KEY_FILE     versioned private key
+#   LICCHK_EXE   signing CLI built against the generated header
+#   DEST_DIR     directory of the built plugin (license goes next to the DLL)
+#   PRODUCT      product tag the license must carry
+#   LICENSEE     licensee recorded in the license text
+#   VERSION      plugin version recorded in the license text
+
+if(NOT CFG STREQUAL "Release")
+    return()
+endif()
+
+if(NOT EXISTS "${KEY_FILE}")
+    message(STATUS "release license: no private key at ${KEY_FILE}; skipped")
+    return()
+endif()
+
+if(NOT EXISTS "${LICCHK_EXE}")
+    message(STATUS
+        "release license: no signing CLI at ${LICCHK_EXE}; skipped. "
+        "Build it as described in third_party/README.md")
+    return()
+endif()
+
+set(_work "${DEST_DIR}/.license-sign")
+file(REMOVE_RECURSE "${_work}")
+file(MAKE_DIRECTORY "${_work}")
+configure_file("${KEY_FILE}" "${_work}/licchk.key" COPYONLY)
+
+string(TIMESTAMP _issued "%Y-%m-%d")
+file(WRITE "${_work}/imagegl_plugin.lic"
+    "product=${PRODUCT}\n"
+    "licensee=${LICENSEE}\n"
+    "version=${VERSION}\n"
+    "issued=${_issued}\n")
+
+execute_process(
+    COMMAND "${LICCHK_EXE}" sign imagegl_plugin.lic
+    WORKING_DIRECTORY "${_work}"
+    RESULT_VARIABLE _result
+    OUTPUT_VARIABLE _stdout
+    ERROR_VARIABLE _stderr)
+string(STRIP "${_stdout}${_stderr}" _log)
+
+if(NOT _result EQUAL 0)
+    file(REMOVE_RECURSE "${_work}")
+    message(FATAL_ERROR
+        "release license: signing failed (${_result}): ${_log}")
+endif()
+
+# 'imagegl_plugin.lic' is the fixed name the plugin loads from its own directory;
+# 'license.lic' is the same bytes under the name used for the release package.
+configure_file("${_work}/imagegl_plugin.lic"
+               "${DEST_DIR}/imagegl_plugin.lic" COPYONLY)
+configure_file("${_work}/imagegl_plugin.lic"
+               "${DEST_DIR}/license.lic" COPYONLY)
+
+# Drop the scratch key copy; only the signed license may survive the build.
+file(REMOVE_RECURSE "${_work}")
