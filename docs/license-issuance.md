@@ -1,0 +1,169 @@
+# 许可证签发手册（内部）
+
+> 本项目为私有项目。本文档仅供内部签发与运维使用，不得随插件、构建产物或对外文档分发。
+
+## 1. 机制与关键文件
+
+插件在每次 INVOKE 前校验许可证（`src/license_check.cpp`）：
+
+- 许可文件：DLL 同目录的 `imagegl_plugin.lic`，或环境变量 `IMAGEGL_LICENSE_FILE` 指向的文件。
+- 签名算法：licchk 的 4096-bit RSA；插件只内置公钥，能验签、不能签发。
+- 强制字段：签名正文必须包含 `product=imagegl-plugin`。
+- 当前校验只检查签名和 product 标签，不解析到期时间、客户名或功能项。
+
+| 文件 | 作用 | 是否入库 |
+| --- | --- | --- |
+| `license/licchk_key.inc` | 公钥块，构建时拼进 `build/licchk/licchk.h` | 是 |
+| `license/licchk.key.v1.0.0` | 私钥，Release 构建签随包许可证时使用 | **是（有意入库）** |
+| `license/licchk.key.template` | 私钥格式模板（占位符，不可直接使用） | 是 |
+| `out/licchk.exe` | 签名/校验 CLI，用生成的 `licchk.h` 编译 | 否（构建产物，已忽略） |
+| `build/licchk/licchk.h` | 由上游头 + `licchk_key.inc` 生成 | 否（构建产物） |
+| `imagegl_plugin.lic` / `license.lic` | Release 构建签出的许可证 | **否**（已忽略） |
+
+私钥入库是发布流程的一部分：Release 构建要能自己签出一份许可证，否则干净的机器上插件会拒绝所有 INVOKE。代价是能读到本仓库的人都能签发有效许可证，因此仓库必须保持私有，签发记录仍需留痕。
+
+## 2. 密钥现状与一致性
+
+仓库里现在有一对密钥：`license/licchk.key.v1.0.0`（私钥）与 `license/licchk_key.inc`（公钥块）。两者必须由同一次 `genkey` 产生，否则插件验签永远失败。
+
+```powershell
+# 私钥文件里同时写有公钥数组：N/E/D/P/Q 之后是 LICMAGIC 和 licchk_key[512]
+Get-Content license\licchk.key.v1.0.0 -TotalCount 30
+```
+
+自检方式：私钥文件末尾的 `licchk_key` 数值序列应与 `license/licchk_key.inc` 的数组逐字节相同；`LICMAGIC` 也必须是同一串 `---------------------imagegl-plugin License---------------------`。
+
+`out/licchk.exe` 的 `verify` 用的是**编译进 CLI 的公钥**，所以 CLI 必须用当前的 `build/licchk/licchk.h` 编译；换了密钥后没有重新编译 CLI，`verify` 会误报 `FAILED`。
+
+## 3. 重新生成密钥（仅在需要时）
+
+> `genkey` 会生成新的密钥对并改写配置块，**所有已签发的许可证立即失效**；同时公钥变化，必须更新 `license/licchk_key.inc` 并重新构建 DLL。只有在私钥丢失、外泄或计划轮换时才做。
+
+### 3.1 生成
+
+`genkey` 在当前目录写 `licchk.key` 并改写同目录的 `licchk.h`，所以要先准备一个带生成头的临时目录：
+
+```powershell
+$repo = "D:\VScode\sourcecode\ImageViewerWork\imagegl-plugin"
+$tmp  = "$env:TEMP\licchk-genkey"
+New-Item -ItemType Directory -Force $tmp | Out-Null
+Copy-Item "$repo\build\licchk\licchk.h" "$tmp\licchk.h" -Force
+Copy-Item "$repo\out\licchk.exe" "$tmp\licchk.exe" -Force
+
+Set-Location $tmp
+.\licchk.exe genkey "imagegl-plugin"
+```
+
+4096-bit RSA 生成可能需要几十分钟（实测这台机器约 30 分钟以上），期间进程保持单核满载属正常。
+
+### 3.2 落库
+
+```powershell
+Move-Item "$tmp\licchk.key" "$repo\license\licchk.key.v1.0.0" -Force
+```
+
+再把 `$tmp\licchk.h` 里 `/*** configuration starts ***/` 到 `/*** configuration ends ***/` 之间的内容整体替换到 `license/licchk_key.inc`，保留这两个标记。不要手改密钥字节。
+
+### 3.3 重建
+
+```powershell
+Set-Location $repo
+cmake --build build --config Release --target imagegl_plugin
+```
+
+`tools/gen_licchk_header.py` 会把新的公钥块拼进 `build/licchk/licchk.h`，DLL 因此内置新公钥。之后按第 4 节重新编译 CLI，再重签所有在用许可证。
+
+## 4. 构建签名 CLI
+
+CLI 不在插件构建目标里，因为它要对着**生成后的** `licchk.h` 编译：
+
+```powershell
+Set-Location $repo
+New-Item -ItemType Directory -Force out | Out-Null
+cmake -E copy third_party\licchk\licchk.c build\licchk\licchk.c
+cl /nologo /w /D__inline__=inline /Ibuild\licchk build\licchk\licchk.c /Fe:out\licchk.exe
+```
+
+需要 VS 开发者命令行环境；MinGW 可改用 `gcc -O2 build/licchk/licchk.c -o out/licchk.exe`。
+
+## 5. 签发方式
+
+### 5.1 Release 构建自动签发（默认路径）
+
+配置并构建 Release 即可，插件产物的 POST_BUILD 会调用 `tools/sign_release_license.cmake`：
+
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release --target imagegl_plugin
+```
+
+- 输入：`IMAGEGL_LICENSE_KEY`（默认 `license/licchk.key.v1.0.0`）、`IMAGEGL_LICCHK_EXE`（默认 `out/licchk.exe`）。
+- 正文：`product=imagegl-plugin`、`licensee=ImageGL Release`、`version=<project VERSION>`、`issued=<构建日期>`；后三项只作记录，运行时不校验。
+- 产物：DLL 同目录的 `imagegl_plugin.lic`（插件按这个名字加载），以及同内容的 `license.lic`（发布包里对外命名的许可证文件）。
+- 私钥只在签名命令执行期间以 `licchk.key` 临时名存在于 `build/Release/.license-sign`，命令结束即删除。
+- 缺少私钥或缺少 CLI 时该步骤跳过并在配置输出里给出原因，不会产出许可证。
+
+此后 `IMAGEGL_LICENSE_DIR`（默认 `license/issued`）里的 `*.lic` 会覆盖同名的随包许可证，用于给特定客户出定制许可。
+
+### 5.2 手工签发客户许可证
+
+```powershell
+$repo = "D:\VScode\sourcecode\ImageViewerWork\imagegl-plugin"
+$work = "$env:TEMP\licchk-sign"
+New-Item -ItemType Directory -Force $work | Out-Null
+Copy-Item "$repo\license\licchk.key.v1.0.0" "$work\licchk.key" -Force
+
+@'
+product=imagegl-plugin
+licensee=ACME
+issued=2026-12-06
+expires=2027-12-06
+'@ | Set-Content -Encoding ascii "$work\imagegl_plugin.lic"
+
+Set-Location $work
+& "$repo\out\licchk.exe" sign imagegl_plugin.lic
+& "$repo\out\licchk.exe" verify imagegl_plugin.lic
+```
+
+`licchk` 从**当前目录**读 `licchk.key`，所以先复制私钥再进该目录。签名后文件变成 64 字节 magic 头 + 正文 + Base64 签名尾，此后不要再编辑或转换换行。
+
+`verify` 只说明文件与 CLI 内置的公钥匹配；最终以插件加载结果为准。签发完成后删除 `$work`，不要把私钥副本留在临时目录。
+
+### 5.3 部署
+
+把签好的 `imagegl_plugin.lic` 放到 DLL 同目录，或：
+
+```powershell
+$env:IMAGEGL_LICENSE_FILE = "D:\licenses\customer\imagegl_plugin.lic"
+```
+
+插件按 DLL 所在目录找许可证，不是宿主 exe 的目录；校验结果每进程缓存一次，替换许可证后需重启宿主进程。
+
+## 6. 密钥轮换
+
+仅在私钥丢失、泄露或计划轮换时执行：
+
+1. 按第 3 节重新 `genkey`，私钥落回 `license/licchk.key.v1.0.0`，刷新 `license/licchk_key.inc`。
+2. 按第 3.3 节重建 DLL，按第 4 节重编 CLI。
+3. 用新私钥重签所有在用许可证（`licchk sign` 会先剥离旧签名再按原正文重签），随新 DLL 分发。
+
+未重签的旧文件会被新 DLL 拒绝。
+
+## 7. 排错
+
+| 报错/现象 | 原因 | 处理 |
+| --- | --- | --- |
+| `license file not found: ...` | 文件不在 DLL 同目录，`IMAGEGL_LICENSE_FILE` 未设置或路径错 | 放到 DLL 同目录或修正环境变量 |
+| `license signature is not valid` | 文件被编辑、换行被转换、签名不完整，或私钥与 DLL 内置公钥不匹配 | 用同一把私钥重新签名；确认 `licchk_key.inc` 与 `licchk.key.v1.0.0` 同源 |
+| `license was not issued for product=imagegl-plugin` | 正文缺少 `product=imagegl-plugin` | 补上该行后重新签名 |
+| CLI `verify` 通过，但插件仍拒绝 | CLI 用自己编译时的公钥校验，未与 DLL 内置公钥比对 | 用当前 `build/licchk/licchk.h` 重编 CLI，或做端到端加载测试 |
+| Release 构建产出里没有 `.lic` | 缺 `license/licchk.key.v1.0.0` 或 `out/licchk.exe`，步骤被跳过 | 看配置/构建输出里的 `release license:` 提示，补齐输入 |
+| `genkey` 很慢 | 4096-bit RSA 生成 | 正常，耐心等待 |
+
+## 8. 安全要求
+
+- 私钥 `license/licchk.key.v1.0.0` 入库是发布流程需要，因此仓库必须是私有仓库，且只对参与发布的人员开放写权限。
+- 私钥永不进入发布输出；Release 构建只在签名命令运行期间使用临时副本，结束即删除。发布包里只有 `imagegl_plugin.lic` / `license.lic`。
+- 签发记录（licensee、日期、版本）由签名正文承载，需要按客户留存副本；正文里不要写敏感信息，它会原样出现在许可证文件里。
+- 私钥一旦外泄只能按第 6 节轮换，旧许可证全部重签。
+- 不要把本文档或私钥操作细节提供给外部客户。

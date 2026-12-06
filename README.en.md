@@ -27,8 +27,13 @@ src/                        ImageGL stage implementations + imagegl_plugin_entry
 shaders/                    .vert / .frag / .glsl sources
 tools/procshaders.py        Emits src/shaders_string.cpp at build time
 tools/gen_licchk_header.py  Generates the configured licchk header at build time
+tools/sign_release_license.cmake   Signs the bundled license on Release builds
+tools/bundle_release_licenses.cmake Copies customer licenses into Release output
 utils/                      Logging and performance counters
-license/licchk_key.inc      Public key block for the license gate (private key never committed)
+docs/license-issuance.md    Internal license issuance runbook (genkey / signing / deployment)
+license/licchk_key.inc      Public key block for the license gate
+license/licchk.key.v1.0.0   Signing key, committed; used only by the Release signing step
+license/licchk.key.template Private-key format template (placeholders, not usable)
 third_party/                glfw / glad / licchk / image-plugin-sdk submodules
 ```
 
@@ -54,6 +59,8 @@ When a submodule was never fetched, CMake fails immediately and prints the comma
 ### Build options
 
 - `IMAGEGL_LICENSE_ENFORCE` (default `ON`): every INVOKE requires a licchk-signed license next to the DLL, or at `$IMAGEGL_LICENSE_FILE`. Setting it to `OFF` compiles the whole check out of the binary, which is what local development builds use.
+- `IMAGEGL_LICENSE_KEY` (default `license/licchk.key.v1.0.0`) and `IMAGEGL_LICCHK_EXE` (default `out/licchk.exe`): inputs of the Release signing step; if either is missing the step is skipped and says so in the configure output.
+- `IMAGEGL_LICENSE_DIR` (default `license/issued`): Release builds copy `*.lic` from this directory next to the DLL, replacing the bundled license; the signing key itself is never copied into the output.
 
 ## Contract and version alignment
 
@@ -67,12 +74,17 @@ Drop `imagegl_plugin.dll` into `plugins/imagegl/` of the ImageViewer build outpu
 
 End-to-end verification runs through `ivplugin-host` (drives this plugin directly) and `ImageViewTest` (exercises the full out-of-process path) in the ImageViewer repository.
 
-## License gate details
+## License gate and issuance
 
-Key generation, how to build the signing CLI and why you should not run `licchk genkey` casually are documented in the `licchk` section of `third_party/README.md`. In short: `license/licchk_key.inc` holds the public key only, the matching private key is never committed, and regenerating the pair invalidates every license already issued.
+The plugin embeds only the public key from `license/licchk_key.inc`: it can verify a license but cannot mint one. Every INVOKE requires `imagegl_plugin.lic` next to the DLL, or the file named by `IMAGEGL_LICENSE_FILE` (`src/license_check.cpp`).
+
+Release builds sign the bundled license automatically: the committed key `license/licchk.key.v1.0.0` signs text carrying `product=imagegl-plugin` (plus `licensee`, `version` and `issued` for the build), producing `imagegl_plugin.lic` next to the DLL and the same bytes named `license.lic` for the release package. The key exists only under a temporary name for the duration of the signing command and is deleted afterwards.
+
+Keeping the key in the repository is what makes a release build self-contained; the trade-off is that anyone able to read the repository can also sign a valid license. The repository stays internal and issuance stays recorded per [`docs/license-issuance.md`](docs/license-issuance.md); if the key leaks, the only remedy is to `genkey` again and re-sign every license in use.
 
 ## Related documents
 
+- `docs/license-issuance.md` — internal license issuance and key-rotation runbook
 - `third_party/README.md` — submodule inventory, pin policy, licchk mechanics
 - SDK `README.md` — contract layers and ABI rules
 - SDK `docs/plugin-contract-design.md` — design reference for the out-of-process contract

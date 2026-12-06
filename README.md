@@ -27,8 +27,13 @@ src/                        ImageGL 各阶段实现 + 插件入口 imagegl_plugi
 shaders/                    .vert / .frag / .glsl 源文件
 tools/procshaders.py        构建期把着色器编成 src/shaders_string.cpp
 tools/gen_licchk_header.py  构建期生成带本项目公钥的 licchk 头
+tools/sign_release_license.cmake   Release 构建签发随包许可证
+tools/bundle_release_licenses.cmake Release 构建复制客户许可证
 utils/                      日志与性能统计
-license/licchk_key.inc      许可校验用的公钥块（私有密钥不入库）
+docs/license-issuance.md    内部许可证签发手册（genkey / 签名 / 部署）
+license/licchk_key.inc      许可校验用的公钥块
+license/licchk.key.v1.0.0   签发用私钥（入库，仅供 Release 签名步骤使用）
+license/licchk.key.template 私钥格式模板（占位符，不可直接使用）
 third_party/                glfw / glad / licchk / image-plugin-sdk 四个子模块
 ```
 
@@ -54,6 +59,8 @@ cmake --build build --config Release --target imagegl_plugin
 ### 构建开关
 
 - `IMAGEGL_LICENSE_ENFORCE`（默认 `ON`）：每次 INVOKE 前要求 DLL 同目录（或 `$IMAGEGL_LICENSE_FILE` 指向处）存在一份 licchk 签名的许可文件。设为 `OFF` 时整个 licchk 校验被编译掉，适合本地开发与调试。
+- `IMAGEGL_LICENSE_KEY`（默认 `license/licchk.key.v1.0.0`）、`IMAGEGL_LICCHK_EXE`（默认 `out/licchk.exe`）：Release 构建用这两个输入签发随包许可证；缺任一项时该步骤跳过并在配置输出里说明。
+- `IMAGEGL_LICENSE_DIR`（默认 `license/issued`）：Release 构建后把该目录下的 `*.lic` 复制到 DLL 同目录，用来覆盖随包许可证；签名用的私钥不会被复制到产物里。
 
 ## 契约与版本对齐
 
@@ -67,12 +74,17 @@ cmake --build build --config Release --target imagegl_plugin
 
 端到端验证走主仓的 `ivplugin-host` 与 `ImageViewTest`：前者直接驱动本插件，后者通过进程外宿主跑完整链路。
 
-## 许可校验细节
+## 许可校验与签发
 
-licchk 的密钥块生成、签名 CLI 的编译与用法，以及"不要随手执行 `licchk genkey`"的原因，都在 `third_party/README.md` 的 `licchk` 一节。要点是：`license/licchk_key.inc` 只含公钥，匹配的私钥永不入库；重新生成密钥会让已签发的许可全部失效。
+插件内置 `license/licchk_key.inc` 中的公钥：只能验证许可证，不能签发。每次 INVOKE 前会检查 DLL 同目录的 `imagegl_plugin.lic`，或 `IMAGEGL_LICENSE_FILE` 指向的文件（`src/license_check.cpp`）。
+
+Release 构建会自动签发随包许可证：用入库的 `license/licchk.key.v1.0.0` 签一份含 `product=imagegl-plugin` 的正文（`licensee`、`version`、`issued` 随构建写入），产出 DLL 同目录的 `imagegl_plugin.lic`，并以 `license.lic` 同名同内容作为发布包里的许可证文件。私钥只在签名命令运行期间以临时名存在于构建目录，命令结束即删除。
+
+私钥入库是为了让发布构建无需额外人工签名步骤；代价是拿到本仓库的人都能签出可用许可证。仓库只对内部开放，签发记录仍按 [`docs/license-issuance.md`](docs/license-issuance.md) 维护；一旦私钥外泄，只能重新 `genkey` 并重签所有在用许可证。
 
 ## 相关文档
 
+- `docs/license-issuance.md`：内部许可证签发与密钥轮换手册
 - `third_party/README.md`：子模块清单、pin 策略、licchk 机制
 - SDK 仓 `README.md`：契约层次与 ABI 规则
 - SDK 仓 `docs/plugin-contract-design.md`：进程外契约的设计说明

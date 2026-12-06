@@ -80,12 +80,18 @@ the bridge code itself is unchanged because the header is picked up through the
 include path. The generation step only runs when `IMAGEGL_LICENSE_ENFORCE` is
 `ON`, which is the default.
 
-`license/licchk_key.inc` contains the *public* key only. The matching
-`licchk.key` is a private key and must never be committed - `.gitignore` covers
-it. Losing it means existing and future licenses can no longer be signed, so it
-is kept outside the repository; do not run `licchk genkey` again unless you
-intend to invalidate every license already issued, because it generates a new
-key pair.
+`license/licchk_key.inc` contains the *public* key only. The matching private key
+is committed on purpose as `license/licchk.key.v1.0.0`: it is what lets a Release
+build sign the license that ships next to the DLL (`tools/sign_release_license.cmake`,
+see `tools/` and `CMakeLists.txt`). The trade-off is deliberate - anyone able to
+read this repository can sign a license that the plugin accepts. `license/licchk.key.template`
+is only the format reference and is never usable.
+
+`licchk genkey` writes a new pair and rewrites the header configuration block, so
+running it again invalidates every license already issued. It also changes the
+public key, which means `license/licchk_key.inc` has to be refreshed and the DLL
+rebuilt afterwards; do not regenerate the pair just to "rotate" it unless you
+intend to re-sign everything.
 
 ### Building the signing CLI
 
@@ -107,3 +113,11 @@ Use `out/licchk.exe` from a VS developer prompt:
 out/licchk.exe sign  path/to/imagegl_plugin.lic
 out/licchk.exe verify path/to/imagegl_plugin.lic
 ```
+
+### Issuing licenses
+
+The full internal runbook - first-time key generation, private-key backup,
+public-key refresh, day-to-day signing, re-keying and troubleshooting - is in
+[`../docs/license-issuance.md`](../docs/license-issuance.md). This section stays
+the reference for how licchk is wired into the build; use the runbook when
+actually issuing a license.
