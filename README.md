@@ -29,6 +29,7 @@ tools/procshaders.py        构建期把着色器编成 src/shaders_string.cpp
 tools/gen_licchk_header.py  构建期生成带本项目公钥的 licchk 头
 tools/sign_release_license.cmake   Release 构建签发随包许可证
 tools/bundle_release_licenses.cmake Release 构建复制客户许可证
+cmake/package.cmake         独立发布包（package_imagegl_plugin）的组装脚本
 utils/                      日志与性能统计
 docs/license-issuance.md    内部许可证签发手册（genkey / 签名 / 部署）
 license/licchk_key.inc      许可校验用的公钥块
@@ -62,6 +63,30 @@ cmake --build build --config Release --target imagegl_plugin
 - `IMAGEGL_LICENSE_KEY`（默认 `license/licchk.key.v1.0.0`）、`IMAGEGL_LICCHK_EXE`（默认 `out/licchk.exe`）：Release 构建用这两个输入签发随包许可证；缺任一项时该步骤跳过并在配置输出里说明。
 - `IMAGEGL_LICENSE_DIR`（默认 `license/issued`）：Release 构建后把该目录下的 `*.lic` 复制到 DLL 同目录，用来覆盖随包许可证；签名用的私钥不会被复制到产物里。
 
+## 独立发布
+
+插件由本仓库自行发布，ImageViewer 的绿色包刻意不含插件与许可证，两边各自发版、互不干涉：
+
+```sh
+cmake --build build --config Release --target package_imagegl_plugin
+```
+
+产物 `build/dist/imagegl-plugin-<arch>-<version>.zip`（Linux 下为 `.tar.gz`），解包即得到宿主期望的布局：
+
+```text
+imagegl-plugin-win64-1.0.0/
+  plugins/imagegl/imagegl_plugin.dll
+  plugins/imagegl/imagegl_plugin.lic
+  README.txt        包内安装与排查说明（脚本生成，不含本仓库的签发细节）
+  SHA256SUMS.txt    上面两个文件的校验和
+```
+
+把包里的 `plugins/` 拷到 ImageViewer 安装目录即可（与 `ImageViewerApp.exe` 同级）。打包脚本只收 DLL 与许可证：
+
+- `LICENSE_ENFORCE=ON` 且 DLL 旁缺 `imagegl_plugin.lic` 时直接失败——Debug 构建不签发许可，所以出包必须 `--config Release`。
+- 私钥、`licchk.exe`、`.lib/.exp/.pdb` 一律不进包，脚本会兜底扫描并在命中时报错。
+- 包名里的架构取自生成器（`-A ARM64` → `win-arm64`），与 ImageViewer 绿色包的命名规则一致，便于人工核对配套。
+
 ## 契约与版本对齐
 
 - 本仓库 pin 的 SDK 是 **1.0.0**：wire protocol v1、plugin ABI v1、唯一导出符号 `ivPluginGetApiV1`（tag `sdk-v1.0.0`）。
@@ -70,7 +95,7 @@ cmake --build build --config Release --target imagegl_plugin
 
 ## 在 ImageViewer 中使用
 
-把 `imagegl_plugin.dll` 放到主仓构建产物的 `plugins/imagegl/` 目录下，宿主会自动发现并拉起沙箱进程。许可门禁开启时，把签好的 `.lic` 放在 DLL 同目录，或用 `IMAGEGL_LICENSE_FILE` 指定路径。
+用 `package_imagegl_plugin` 出的包，把里面的 `plugins/` 解到 ImageViewer 安装目录即可（宿主按 `<exe>/plugins/imagegl/` 发现插件并拉起沙箱进程）。许可门禁开启时，`.lic` 必须在 DLL 同目录，或用 `IMAGEGL_LICENSE_FILE` 指定路径。
 
 端到端验证走主仓的 `ivplugin-host` 与 `ImageViewTest`：前者直接驱动本插件，后者通过进程外宿主跑完整链路。
 
@@ -78,7 +103,7 @@ cmake --build build --config Release --target imagegl_plugin
 
 插件内置 `license/licchk_key.inc` 中的公钥：只能验证许可证，不能签发。每次 INVOKE 前会检查 DLL 同目录的 `imagegl_plugin.lic`，或 `IMAGEGL_LICENSE_FILE` 指向的文件（`src/license_check.cpp`）。
 
-Release 构建会自动签发随包许可证：用入库的 `license/licchk.key.v1.0.0` 签一份含 `product=imagegl-plugin` 的正文（`licensee`、`version`、`issued` 随构建写入），产出 DLL 同目录的 `imagegl_plugin.lic`，并以 `license.lic` 同名同内容作为发布包里的许可证文件。私钥只在签名命令运行期间以临时名存在于构建目录，命令结束即删除。
+Release 构建会自动签发随包许可证：用入库的 `license/licchk.key.v1.0.0` 签一份含 `product=imagegl-plugin` 的正文（`licensee`、`version`、`issued` 随构建写入），产出 DLL 同目录的 `imagegl_plugin.lic`；同内容再写一份 `license.lic` 留在 `build/`，供按发布包命名取用。私钥只在签名命令运行期间以临时名存在于构建目录，命令结束即删除。
 
 私钥入库是为了让发布构建无需额外人工签名步骤；代价是拿到本仓库的人都能签出可用许可证。仓库只对内部开放，签发记录仍按 [`docs/license-issuance.md`](docs/license-issuance.md) 维护；一旦私钥外泄，只能重新 `genkey` 并重签所有在用许可证。
 

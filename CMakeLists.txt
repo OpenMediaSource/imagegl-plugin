@@ -245,3 +245,40 @@ if(IMAGEGL_LICENSE_DIR)
         COMMENT "Copying signed licenses into Release output"
         VERBATIM)
 endif()
+
+# ---- Standalone release bundle ----
+# The plugin is published from this repository alone; ImageViewer's portable
+# package deliberately carries neither the DLL nor its license, so nothing here
+# depends on the app repository and nothing from here ends up in it.
+#
+# The bundle already uses the layout the host looks for
+# (<app>/plugins/imagegl/imagegl_plugin.dll + imagegl_plugin.lic), so unpacking
+# it over an ImageViewer installation is the whole install step. Build with
+# --config Release: Debug builds do not sign a license and the packaging step
+# then fails on purpose when the license gate is compiled in.
+if(WIN32)
+    if(CMAKE_GENERATOR_PLATFORM MATCHES "ARM64")
+        set(IMAGEGL_PACKAGE_ARCH "win-arm64")
+    else()
+        set(IMAGEGL_PACKAGE_ARCH "win64")
+    endif()
+else()
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|ARM64)$")
+        set(IMAGEGL_PACKAGE_ARCH "linux-arm64")
+    else()
+        set(IMAGEGL_PACKAGE_ARCH "linux-x64")
+    endif()
+endif()
+set(IMAGEGL_PACKAGE_NAME "imagegl-plugin-${IMAGEGL_PACKAGE_ARCH}-${PROJECT_VERSION}")
+
+add_custom_target(package_imagegl_plugin
+    COMMAND ${CMAKE_COMMAND}
+        "-DPLUGIN_DLL=$<TARGET_FILE:imagegl_plugin>"
+        "-DOUTPUT_ROOT=${CMAKE_BINARY_DIR}/dist"
+        "-DPACKAGE_NAME=${IMAGEGL_PACKAGE_NAME}"
+        "-DVERSION=${PROJECT_VERSION}"
+        "-DLICENSE_ENFORCE=$<BOOL:${IMAGEGL_LICENSE_ENFORCE}>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/package.cmake"
+    DEPENDS imagegl_plugin
+    COMMENT "Package the imagegl plugin release bundle"
+    VERBATIM)

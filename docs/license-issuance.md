@@ -99,11 +99,11 @@ cmake --build build --config Release --target imagegl_plugin
 
 - 输入：`IMAGEGL_LICENSE_KEY`（默认 `license/licchk.key.v1.0.0`）、`IMAGEGL_LICCHK_EXE`（默认 `out/licchk.exe`）。
 - 正文：`product=imagegl-plugin`、`licensee=ImageGL Release`、`version=<project VERSION>`、`issued=<构建日期>`；后三项只作记录，运行时不校验。
-- 产物：DLL 同目录的 `imagegl_plugin.lic`（插件按这个名字加载），以及同内容的 `license.lic`（发布包里对外命名的许可证文件）。
+- 产物：DLL 同目录的 `imagegl_plugin.lic`（插件按这个名字加载），以及同内容的 `license.lic`（`build/` 内的同名副本，方便按发布包命名取用）。
 - 私钥只在签名命令执行期间以 `licchk.key` 临时名存在于 `build/Release/.license-sign`，命令结束即删除。
 - 缺少私钥或缺少 CLI 时该步骤跳过并在配置输出里给出原因，不会产出许可证。
 
-此后 `IMAGEGL_LICENSE_DIR`（默认 `license/issued`）里的 `*.lic` 会覆盖同名的随包许可证，用于给特定客户出定制许可。
+此后 `IMAGEGL_LICENSE_DIR`（默认 `license/issued`）里的 `*.lic` 会覆盖同名的随包许可证，用于给特定客户出定制许可。客户许可只在 `build/` 内生效；要把它放进对外发布包，需让 `license/issued` 里的文件名就叫 `imagegl_plugin.lic`，再执行 `package_imagegl_plugin`（见 5.4）。
 
 ### 5.2 手工签发客户许可证
 
@@ -139,6 +139,18 @@ $env:IMAGEGL_LICENSE_FILE = "D:\licenses\customer\imagegl_plugin.lic"
 
 插件按 DLL 所在目录找许可证，不是宿主 exe 的目录；校验结果每进程缓存一次，替换许可证后需重启宿主进程。
 
+### 5.4 打进对外发布包
+
+`package_imagegl_plugin` 只复制构建输出目录里的 `imagegl_plugin.lic`：
+
+```powershell
+cmake --build build --config Release --target package_imagegl_plugin
+```
+
+- 随包客户许可：把签好的文件以 `imagegl_plugin.lic` 为名放进 `license/issued/`，Release 构建的 `bundle_release_licenses.cmake` 会用同名文件覆盖默认许可，打包随后取到的就是这一份。
+- `LICENSE_ENFORCE=ON` 时若 DLL 旁没有 `imagegl_plugin.lic`，打包直接失败；Debug 构建不会签发许可，因此出包必须 `--config Release`。
+- 包内只有 `plugins/imagegl/imagegl_plugin.{dll,lic}`、`README.txt`、`SHA256SUMS.txt`。私钥、`licchk.exe`、`.lib/.exp/.pdb` 由脚本兜底扫描，命中即报错。
+
 ## 6. 密钥轮换
 
 仅在私钥丢失、泄露或计划轮换时执行：
@@ -163,7 +175,7 @@ $env:IMAGEGL_LICENSE_FILE = "D:\licenses\customer\imagegl_plugin.lic"
 ## 8. 安全要求
 
 - 私钥 `license/licchk.key.v1.0.0` 入库是发布流程需要，因此仓库必须是私有仓库，且只对参与发布的人员开放写权限。
-- 私钥永不进入发布输出；Release 构建只在签名命令运行期间使用临时副本，结束即删除。发布包里只有 `imagegl_plugin.lic` / `license.lic`。
+- 私钥永不进入发布输出；Release 构建只在签名命令运行期间使用临时副本，结束即删除。发布包（`package_imagegl_plugin`）里只有 `imagegl_plugin.lic`，`license.lic` 留在 `build/`。
 - 签发记录（licensee、日期、版本）由签名正文承载，需要按客户留存副本；正文里不要写敏感信息，它会原样出现在许可证文件里。
 - 私钥一旦外泄只能按第 6 节轮换，旧许可证全部重签。
 - 不要把本文档或私钥操作细节提供给外部客户。

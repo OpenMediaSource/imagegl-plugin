@@ -17,3 +17,6 @@ licchk.key
 
 # Local directory for signed licenses copied into Release output.
 license/issued/
+
+# Release bundles produced by the package_imagegl_plugin target.
+dist/
