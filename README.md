@@ -81,7 +81,7 @@ imagegl-plugin-win64-1.0.0/
   SHA256SUMS.txt    上面两个文件的校验和
 ```
 
-把包里的 `plugins/` 拷到 ImageViewer 安装目录即可（与 `ImageViewerApp.exe` 同级）。打包脚本只收 DLL 与许可证：
+把包里的 `plugins/` 拷到 ImageViewer 安装目录即可（与 `ImageViewerApp.exe` 同级）；整包解压进安装目录也能被识别——宿主同样会在 `<exe>/<bundle>/plugins/imagegl/` 下查找。打包脚本只收 DLL 与许可证：
 
 - `LICENSE_ENFORCE=ON` 且 DLL 旁缺 `imagegl_plugin.lic` 时直接失败——Debug 构建不签发许可，所以出包必须 `--config Release`。
 - 私钥、`licchk.exe`、`.lib/.exp/.pdb` 一律不进包，脚本会兜底扫描并在命中时报错。

@@ -99,7 +99,8 @@ ImageViewer 的 GPU 加速插件（进程外插件，SDK 1.0.0 / wire v1 / ABI v
 安装
 ----
 把本包里的 plugins/ 目录整个复制到 ImageViewer 安装目录（与 ImageViewerApp.exe
-同级）：
+同级），或者直接把整个压缩包解压进 ImageViewer 安装目录（宿主会在
+<exe>/<包目录>/plugins/imagegl/ 下查找）：
 
   ImageViewer/
     ImageViewerApp.exe
