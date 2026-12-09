@@ -2,7 +2,7 @@
 
 ImageViewer 的 GPU 加速插件实现。它以**进程外插件**的形式工作：宿主在独立沙箱进程中加载 `imagegl_plugin.dll`，完成握手后通过 `ivPluginGetApiV1` 拿到的 C ABI 逐次调用，每次调用携带一个 opcode、一块固定布局的配置和若干图像缓冲区。
 
-插件实现的是 [ImagePluginSDK](https://gitee.com/OpenMedia/image-plugin-sdk) 定义的契约，不是自己的一套私有接口；本仓库不携带任何契约声明的副本。
+插件实现的是 [ImagePluginSDK](https://github.com/OpenMediaSource/image-plugin-sdk) 定义的契约，不是自己的一套私有接口；本仓库不携带任何契约声明的副本。
 
 ## 提供的能力
 
@@ -45,7 +45,7 @@ third_party/                glfw / glad / licchk / image-plugin-sdk 四个子模
 需要 CMake 3.16+、Visual Studio 2022（x64）以及 Python 3——着色器字符串表和 licchk 头都在构建期生成，缺 Python 会在生成步骤失败。
 
 ```sh
-git clone https://gitee.com/OpenMedia/imagegl-plugin.git
+git clone https://github.com/OpenMediaSource/imagegl-plugin.git
 cd imagegl-plugin
 git submodule update --init --recursive
 

@@ -2,7 +2,7 @@
 
 The GPU-accelerated image plugin for ImageViewer, built as an **out-of-process plugin**: the host loads `imagegl_plugin.dll` in a dedicated sandbox process, handshakes through the single exported entry point `ivPluginGetApiV1`, and then calls the resulting C ABI once per operation. Every call carries an opcode, a fixed-layout config block and one or more image buffers.
 
-The plugin implements the contract published by [ImagePluginSDK](https://gitee.com/OpenMedia/image-plugin-sdk); it does not ship a private copy of any declaration in this repository.
+The plugin implements the contract published by [ImagePluginSDK](https://github.com/OpenMediaSource/image-plugin-sdk); it does not ship a private copy of any declaration in this repository.
 
 ## Capabilities
 
@@ -44,7 +44,7 @@ There is no copy of `imagegl/*.h` under `src/`: the stage API is owned by the SD
 Requires CMake 3.16+, Visual Studio 2022 (x64) and Python 3. The shader string table and the configured licchk header are both generated at build time, so a missing Python fails the generation step.
 
 ```sh
-git clone https://gitee.com/OpenMedia/imagegl-plugin.git
+git clone https://github.com/OpenMediaSource/imagegl-plugin.git
 cd imagegl-plugin
 git submodule update --init --recursive
 

@@ -1,9 +1,9 @@
 [submodule "third_party/glfw"]
 	path = third_party/glfw
-	url = https://gitee.com/open-linux/glfw.git
+	url = https://github.com/OpenMediaSource/glfw.git
 [submodule "third_party/glad"]
 	path = third_party/glad
-	url = https://gitee.com/open-linux/glad.git
+	url = https://github.com/OpenMediaSource/glad.git
 [submodule "third_party/licchk"]
 	path = third_party/licchk
 	url = https://gitee.com/open-linux/licchk.git
