@@ -5,7 +5,7 @@ tracked by this repository any more: each subdirectory is a gitlink pinned to on
 commit, so a checkout has to fetch them explicitly.
 
 ```sh
-git clone https://gitee.com/OpenMedia/imagegl-plugin.git
+git clone https://github.com/OpenMediaSource/imagegl-plugin.git
 cd imagegl-plugin
 git submodule update --init --recursive
 ```
@@ -17,15 +17,19 @@ present but empty, instead of reporting a missing header later.
 
 | Path | Upstream | Pinned commit |
 | --- | --- | --- |
-| `third_party/glfw` | https://gitee.com/open-linux/glfw.git | `b00e6a8a88ad1b60c0a045e696301deb92c9a13e` |
-| `third_party/glad` | https://gitee.com/open-linux/glad.git | `bee35e3e75ae775b6de7def48629c1e48c45b55b` |
-| `third_party/licchk` | https://gitee.com/open-linux/licchk.git | `985ece4f1f025f5052bc7bd1e511d2b679580408` |
-| `third_party/image-plugin-sdk` | https://gitee.com/OpenMedia/image-plugin-sdk.git | `43caf9ab411c366f559714bcacf2b5d8e9a4ae13` |
+| `third_party/glfw` | https://github.com/OpenMediaSource/glfw.git | `b00e6a8a88ad1b60c0a045e696301deb92c9a13e` |
+| `third_party/glad` | https://github.com/OpenMediaSource/glad.git | `bee35e3e75ae775b6de7def48629c1e48c45b55b` |
+| `third_party/licchk` | https://github.com/OpenMediaSource/licchk.git | `985ece4f1f025f5052bc7bd1e511d2b679580408` |
+| `third_party/image-plugin-sdk` | https://github.com/OpenMediaSource/image-plugin-sdk.git | `757ec76fbed734a1627a0881224b63498ad7b9fc` |
+
+Every entry resolves on GitHub; the project keeps its code there rather than on
+Gitee mirrors.
 
 `glfw` is upstream master past 3.4 (`project(GLFW VERSION 3.5.0)`); `glad` holds
 the generated 0.1.36 GL 3.3 core output (headers plus `src/glad.c`), so nothing
-generates it during the build; `licchk` is a straight mirror of
-`gitlab.com/bztsrc/licchk` at the same commit.
+generates it during the build; `licchk` is a straight mirror of the MIT upstream
+`gitlab.com/bztsrc/licchk` (same commits, so the pin and its history survive the
+move), re-published as `OpenMediaSource/licchk` and pinned at the same commit.
 
 The pins match `ThirdParty/glfw` and `ThirdParty/glad` in the ImageViewer
 repository, which is why the two copies build identically.
@@ -38,10 +42,13 @@ must stay equal to the submodule pin in the ImageViewer repository
 format, and a skew between the two shows up as a rejected handshake at runtime
 rather than a build error.
 
-The pinned SDK is release **1.0.0**: wire protocol v1, plugin ABI v1, single
-entry point `ivPluginGetApiV1` (tag `sdk-v1.0.0`). The plugin exports exactly
-that symbol; a host built against an older contract fails the handshake with a
-named error instead of silently degrading.
+The pinned SDK is release **1.1.0** (tag `sdk-v1.1.0`): wire protocol v1, plugin
+ABI v1, single entry point `ivPluginGetApiV1`. 1.1.0 only added
+`imageplugin/wire_ext.h` — the negotiated transport extension bits (streaming
+output, shared arena, `IVP_MSG_ATTACH`) that used to live in the client
+repository — so layouts and handshake rules are unchanged from 1.0.0. The plugin
+exports exactly that symbol; a host built against an older contract fails the
+handshake with a named error instead of silently degrading.
 
 Never edit a submodule in place: the change is not part of this repository, so
 `git submodule update` silently discards it. Carry local customisation in this

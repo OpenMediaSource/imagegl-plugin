@@ -1,4 +1,4 @@
-// ImageGL plugin entry point: implements imageplugin/plugin.h (ABI v1, SDK 1.0.0).
+// ImageGL plugin entry point: implements imageplugin/plugin.h (ABI v1, SDK 1.1.0).
 //
 // The host loads this DLL through ivplugin-host. Every INVOKE maps an opcode +
 // fixed C config (imageplugin/configs.h) + buffers to the existing ImageGL C++

@@ -64,9 +64,9 @@ When a submodule was never fetched, CMake fails immediately and prints the comma
 
 ## Contract and version alignment
 
-- The pinned SDK is **1.0.0**: wire protocol v1, plugin ABI v1, single entry point `ivPluginGetApiV1` (tag `sdk-v1.0.0`).
+- The pinned SDK is **1.1.0** (tag `sdk-v1.1.0`): wire protocol v1, plugin ABI v1, single entry point `ivPluginGetApiV1`. Compared with 1.0.0 it only moved the transport extension bits (streaming output, shared arena, `IVP_MSG_ATTACH`) out of the client repository into the contract's `imageplugin/wire_ext.h`; layouts and handshake rules are unchanged.
 - That pin must equal the pin of `ImageViewApp/plugins/image-plugin-sdk` in the ImageViewer repository. Host and plugin speak one wire format, and a skew does not surface at compile time — it surfaces as a rejected handshake at runtime.
-- A rejected load looks like `ivplugin-host: <path> exports no ivPluginGetApiV1 (SDK 1.0.0 contract)` with exit code 3. It means the DLL was built against the old contract, or is not this plugin, and has to be rebuilt against SDK 1.0.0.
+- A rejected load looks like `ivplugin-host: <path> exports no ivPluginGetApiV1` with exit code 3. It means the DLL was built against another contract generation, or is not this plugin, and has to be rebuilt against the pinned SDK.
 
 ## Using it from ImageViewer
 

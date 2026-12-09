@@ -89,9 +89,9 @@ imagegl-plugin-win64-1.0.0/
 
 ## 契约与版本对齐
 
-- 本仓库 pin 的 SDK 是 **1.0.0**：wire protocol v1、plugin ABI v1、唯一导出符号 `ivPluginGetApiV1`（tag `sdk-v1.0.0`）。
+- 本仓库 pin 的 SDK 是 **1.1.0**（tag `sdk-v1.1.0`）：wire protocol v1、plugin ABI v1、唯一导出符号 `ivPluginGetApiV1`。1.1.0 相对 1.0.0 只把传输扩展位（流式输出、共享 arena、`IVP_MSG_ATTACH`）从客户端仓库收进契约的 `imageplugin/wire_ext.h`，布局与握手规则未变。
 - 这个 pin 必须与 ImageViewer 主仓中 `ImageViewApp/plugins/image-plugin-sdk` 的 pin 相等。宿主与插件说同一种 wire 格式，两边不一致不会在编译期暴露，而是在运行时握手被拒。
-- 加载失败时的具名报错形如 `ivplugin-host: <path> exports no ivPluginGetApiV1 (SDK 1.0.0 contract)`，进程以退出码 3 结束。看到这条说明 DLL 是按旧契约（或根本不是本插件）构建的，需要按 SDK 1.0.0 重新构建。
+- 加载失败时的具名报错形如 `ivplugin-host: <path> exports no ivPluginGetApiV1`，进程以退出码 3 结束。看到这条说明 DLL 是按别的契约代次（或根本不是本插件）构建的，需要按当前 pin 的 SDK 重新构建。
 
 ## 在 ImageViewer 中使用
 

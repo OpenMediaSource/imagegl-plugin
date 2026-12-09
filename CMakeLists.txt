@@ -120,7 +120,7 @@ if(UNIX)
     target_link_libraries(ImageGL PUBLIC ${CMAKE_DL_LIBS})
 endif()
 
-# --- Out-of-process plugin shared library (ImagePluginSDK 1.0.0, ABI v1) ---
+# --- Out-of-process plugin shared library (ImagePluginSDK 1.1.0, ABI v1) ---
 # The host loads this DLL through ivplugin-host. image-plugin-sdk is a submodule
 # and is also the single declaration site for the ImageGL stage API, so it is
 # consumed as a subdirectory: linking its INTERFACE target is what puts

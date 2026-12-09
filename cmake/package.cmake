@@ -94,7 +94,7 @@ set(BUNDLE_README [[
 imagegl-plugin %VERSION%
 ========================================
 
-ImageViewer 的 GPU 加速插件（进程外插件，SDK 1.0.0 / wire v1 / ABI v1）。
+ImageViewer 的 GPU 加速插件（进程外插件，SDK 1.1.0 / wire v1 / ABI v1）。
 
 安装
 ----
@@ -122,7 +122,7 @@ product=imagegl-plugin、version=%VERSION%。
 - 日志出现 "image plugin not found"：插件不在 plugins/imagegl/ 下，或路径被环境变量
   指到了别处。
 - 日志出现 "ivplugin-host not found"：ImageViewer 目录里缺沙箱宿主，用完整绿色包。
-- 日志出现 "exports no ivPluginGetApiV1 (SDK 1.0.0 contract)"：插件与本 ImageViewer
+- 日志出现 "exports no ivPluginGetApiV1"：插件与本 ImageViewer
   的 SDK 契约不匹配，换配套版本的包。
 
 本包不含私钥、签名工具与任何构建中间产物。
