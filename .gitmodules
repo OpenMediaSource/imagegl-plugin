@@ -9,4 +9,4 @@
 	url = https://gitee.com/open-linux/licchk.git
 [submodule "third_party/image-plugin-sdk"]
 	path = third_party/image-plugin-sdk
-	url = https://gitee.com/OpenMedia/image-plugin-sdk.git
+	url = https://github.com/OpenMediaSource/image-plugin-sdk.git
