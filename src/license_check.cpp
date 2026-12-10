@@ -94,8 +94,10 @@ namespace
     struct LicenseFields
     {
         bool hasProduct = false;
+        bool hasType = false;
         bool hasExpires = false;
         std::string product;
+        std::string type;
         std::string expires;
         std::string licensee;
     };
@@ -136,6 +138,11 @@ namespace
                 {
                     fields.hasProduct = true;
                     fields.product = value;
+                }
+                else if (key == "type")
+                {
+                    fields.hasType = true;
+                    fields.type = value;
                 }
                 else if (key == "expires")
                 {
@@ -234,8 +241,23 @@ namespace
             return false;
         }
 
-        if (fields.hasExpires)
+        // The license type is explicit and signed, so a typo in the payload
+        // can never silently turn a term license into a perpetual one.
+        if (fields.type == "perpetual")
         {
+            if (fields.hasExpires)
+            {
+                g_lastError = "perpetual license must not carry expires=: " + path;
+                return false;
+            }
+        }
+        else if (fields.type == "term")
+        {
+            if (!fields.hasExpires)
+            {
+                g_lastError = "term license requires expires=: " + path;
+                return false;
+            }
             long long expiry = 0;
             if (!ParseIsoDate(fields.expires, expiry))
             {
@@ -249,6 +271,15 @@ namespace
                 g_lastError = "license expired on " + fields.expires + ": " + path;
                 return false;
             }
+        }
+        else
+        {
+            g_lastError = "license type must be \"perpetual\" or \"term\"" +
+                std::string(fields.hasType
+                    ? ": found \"" + fields.type + "\""
+                    : ": field missing") +
+                ": " + path;
+            return false;
         }
 
         g_lastError.clear();

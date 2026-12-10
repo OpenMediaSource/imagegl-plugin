@@ -40,11 +40,15 @@ file(MAKE_DIRECTORY "${_work}")
 configure_file("${KEY_FILE}" "${_work}/licchk.key" COPYONLY)
 
 string(TIMESTAMP _issued "%Y-%m-%d")
+# The bundled license is perpetual: type=perpetual and no expires= field. The
+# type line is mandatory - the plugin rejects a payload without a recognized
+# type instead of assuming one.
 file(WRITE "${_work}/imagegl_plugin.lic"
     "product=${PRODUCT}\n"
     "licensee=${LICENSEE}\n"
     "version=${VERSION}\n"
-    "issued=${_issued}\n")
+    "issued=${_issued}\n"
+    "type=perpetual\n")
 
 execute_process(
     COMMAND "${LICCHK_EXE}" sign imagegl_plugin.lic

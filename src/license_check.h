@@ -12,8 +12,10 @@
 // What the module verifies, in order:
 //   1. the signature (licchk / 4096-bit RSA);
 //   2. the payload carries exactly "product=imagegl-plugin";
-//   3. the optional "expires=YYYY-MM-DD" field has not passed. No field means
-//      the license is perpetual; a malformed field is rejected outright.
+//   3. the payload carries "type=perpetual" (no expires= allowed) or
+//      "type=term" (a valid "expires=YYYY-MM-DD" is then required and must
+//      not have passed). Anything else - missing, unknown or malformed -
+//      is rejected outright, never downgraded to perpetual.
 //
 // The result is cached per process and re-verified when the local date rolls
 // over, so a long-running host cannot outlive an expiry. Every INVOKE consults
