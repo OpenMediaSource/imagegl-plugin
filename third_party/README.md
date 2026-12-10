@@ -20,7 +20,7 @@ present but empty, instead of reporting a missing header later.
 | `third_party/glfw` | https://github.com/OpenMediaSource/glfw.git | `b00e6a8a88ad1b60c0a045e696301deb92c9a13e` |
 | `third_party/glad` | https://github.com/OpenMediaSource/glad.git | `bee35e3e75ae775b6de7def48629c1e48c45b55b` |
 | `third_party/licchk` | https://github.com/OpenMediaSource/licchk.git | `985ece4f1f025f5052bc7bd1e511d2b679580408` |
-| `third_party/image-plugin-sdk` | https://github.com/OpenMediaSource/image-plugin-sdk.git | `9112b9d21db4f348735647fca3c080f5393234df` |
+| `third_party/image-plugin-sdk` | https://github.com/OpenMediaSource/image-plugin-sdk.git | `380d171ac1513af5757265b418ad4ded0e40883c` |
 
 Every entry resolves on GitHub; the project keeps its code there rather than on
 Gitee mirrors.
