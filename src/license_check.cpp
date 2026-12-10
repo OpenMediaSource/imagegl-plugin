@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -35,11 +36,12 @@ namespace
 
     // The product tag a license has to carry. A license signed for something
     // else would verify cryptographically but must not unlock this plugin.
-    const char* const kProductTag = "product=imagegl-plugin";
+    const char* const kProductTag = "imagegl-plugin";
     const char* const kLicenseFileName = "imagegl_plugin.lic";
 
     std::mutex g_mutex;
     int g_state = -1; // -1 = not checked yet, 0 = invalid, 1 = valid
+    long long g_checkedDay = -1; // local day number of the verification above
     std::string g_lastError;
 
     std::string ModuleDirectory(void)
@@ -49,7 +51,7 @@ namespace
         if (!GetModuleHandleExA(
                 GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
                     GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                reinterpret_cast<LPCSTR>(&LicenseIsValid), &module))
+                reinterpret_cast<LPCSTR>(&ModuleDirectory), &module))
             return std::string();
 
         char path[MAX_PATH] = {};
@@ -87,6 +89,117 @@ namespace
         return ModuleDirectory() + kLicenseFileName;
     }
 
+    // The verified payload is the signed text with the magic header and the
+    // signature already stripped: "key=value" lines, one per line.
+    struct LicenseFields
+    {
+        bool hasProduct = false;
+        bool hasExpires = false;
+        std::string product;
+        std::string expires;
+        std::string licensee;
+    };
+
+    std::string Trim(const std::string& text)
+    {
+        size_t begin = 0;
+        size_t end = text.size();
+        // '\r' is trimmed too: a license written with CRLF must parse the same
+        // as one written with LF.
+        while (begin < end &&
+            (text[begin] == ' ' || text[begin] == '\t' || text[begin] == '\r'))
+            ++begin;
+        while (end > begin &&
+            (text[end - 1] == ' ' || text[end - 1] == '\t' ||
+                text[end - 1] == '\r'))
+            --end;
+        return text.substr(begin, end - begin);
+    }
+
+    LicenseFields ParseFields(const char* payload)
+    {
+        LicenseFields fields;
+        const std::string text = payload != nullptr ? payload : std::string();
+        size_t position = 0;
+        while (position <= text.size())
+        {
+            size_t newline = text.find('\n', position);
+            if (newline == std::string::npos)
+                newline = text.size();
+            const std::string line = Trim(text.substr(position, newline - position));
+            const size_t equals = line.find('=');
+            if (equals != std::string::npos && equals > 0)
+            {
+                const std::string key = Trim(line.substr(0, equals));
+                const std::string value = Trim(line.substr(equals + 1));
+                if (key == "product")
+                {
+                    fields.hasProduct = true;
+                    fields.product = value;
+                }
+                else if (key == "expires")
+                {
+                    fields.hasExpires = true;
+                    fields.expires = value;
+                }
+                else if (key == "licensee")
+                {
+                    fields.licensee = value;
+                }
+            }
+            if (newline == text.size())
+                break;
+            position = newline + 1;
+        }
+        return fields;
+    }
+
+    // Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's
+    // days_from_civil), so expiry can be compared without dragging in <chrono>
+    // calendar support that older MSVC toolchains lack.
+    long long DaysFromCivil(int year, int month, int day)
+    {
+        year -= month <= 2 ? 1 : 0;
+        const long long era = (year >= 0 ? year : year - 399) / 400;
+        const unsigned yearOfEra = static_cast<unsigned>(year - era * 400);
+        const unsigned dayOfYear =
+            (153u * static_cast<unsigned>(month + (month > 2 ? -3 : 9)) + 2u) / 5u +
+            static_cast<unsigned>(day) - 1u;
+        const unsigned dayOfEra = yearOfEra * 365u + yearOfEra / 4u -
+            yearOfEra / 100u + dayOfYear;
+        return era * 146097 + static_cast<long long>(dayOfEra) - 719468;
+    }
+
+    bool ParseIsoDate(const std::string& text, long long& days)
+    {
+        int year = 0;
+        int month = 0;
+        int day = 0;
+        char tail = 0;
+        if (std::sscanf(text.c_str(), "%d-%d-%d%c", &year, &month, &day, &tail) != 3)
+            return false;
+        // Only the shape is validated, not month lengths: "2027-02-31" is a
+        // typo worth rejecting, but 31 is the only bound needed to keep the
+        // civil-date conversion in range.
+        if (year < 1970 || year > 9999 || month < 1 || month > 12 ||
+            day < 1 || day > 31)
+            return false;
+        days = DaysFromCivil(year, month, day);
+        return true;
+    }
+
+    long long LocalToday(void)
+    {
+        const std::time_t now = std::time(nullptr);
+        std::tm local = {};
+#ifdef _WIN32
+        localtime_s(&local, &now);
+#else
+        localtime_r(&now, &local);
+#endif
+        return DaysFromCivil(local.tm_year + 1900, local.tm_mon + 1, local.tm_mday);
+    }
+
     bool Verify(void)
     {
         const std::string path = LicensePath();
@@ -110,12 +223,32 @@ namespace
             return false;
         }
 
-        const std::string payload(buffer.data());
-        if (payload.find(kProductTag) == std::string::npos)
+        const LicenseFields fields = ParseFields(buffer.data());
+        if (!fields.hasProduct || fields.product != kProductTag)
         {
-            g_lastError = std::string("license was not issued for ") +
-                kProductTag + ": " + path;
+            g_lastError = std::string("license was not issued for product=") +
+                kProductTag +
+                (fields.hasProduct ? ": found product=" + fields.product
+                                   : ": no product field") +
+                " (" + path + ")";
             return false;
+        }
+
+        if (fields.hasExpires)
+        {
+            long long expiry = 0;
+            if (!ParseIsoDate(fields.expires, expiry))
+            {
+                // A garbled expiry must not silently become a perpetual one.
+                g_lastError = "license has a malformed expires= value \"" +
+                    fields.expires + "\": " + path;
+                return false;
+            }
+            if (expiry < LocalToday())
+            {
+                g_lastError = "license expired on " + fields.expires + ": " + path;
+                return false;
+            }
         }
 
         g_lastError.clear();
@@ -127,9 +260,13 @@ namespace
 bool LicenseIsValid(void)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (g_state < 0)
+    const long long today = LocalToday();
+    // A valid result is re-verified when the local date rolls over, so a
+    // long-running host cannot keep using a license past its expiry day.
+    if (g_state < 0 || (g_state == 1 && g_checkedDay != today))
     {
         g_state = Verify() ? 1 : 0;
+        g_checkedDay = today;
         if (g_state == 0)
         {
             // Written once so a failed gate is visible even when the host does

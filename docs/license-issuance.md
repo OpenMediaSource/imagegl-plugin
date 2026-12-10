@@ -8,8 +8,10 @@
 
 - 许可文件：DLL 同目录的 `imagegl_plugin.lic`，或环境变量 `IMAGEGL_LICENSE_FILE` 指向的文件。
 - 签名算法：licchk 的 4096-bit RSA；插件只内置公钥，能验签、不能签发。
-- 强制字段：签名正文必须包含 `product=imagegl-plugin`。
-- 当前校验只检查签名和 product 标签，不解析到期时间、客户名或功能项。
+- 强制字段：签名正文的 `product` 必须**等于** `imagegl-plugin`（不再接受包含该串的其他值）。
+- 到期校验：可选的 `expires=YYYY-MM-DD` 会被解析，日期早于本机当天即拒绝（到期当天仍有效）；没有该字段视为永久许可；格式非法（如 `2027-13-01`）直接拒绝，不会退化成永久许可。
+- `licensee`、`version`、`issued` 只作签发记录，运行时不校验。
+- 校验结果按进程缓存；本地日期跨天后会重新校验一次，长时间运行的宿主不会带着过期许可继续工作。
 
 | 文件 | 作用 | 是否入库 |
 | --- | --- | --- |
@@ -98,7 +100,7 @@ cmake --build build --config Release --target imagegl_plugin
 ```
 
 - 输入：`IMAGEGL_LICENSE_KEY`（默认 `license/licchk.key.v1.0.0`）、`IMAGEGL_LICCHK_EXE`（默认 `out/licchk.exe`）。
-- 正文：`product=imagegl-plugin`、`licensee=ImageGL Release`、`version=<project VERSION>`、`issued=<构建日期>`；后三项只作记录，运行时不校验。
+- 正文：`product=imagegl-plugin`、`licensee=ImageGL Release`、`version=<project VERSION>`、`issued=<构建日期>`；后三项只作记录，运行时不校验，随包许可不带 `expires`，即永久有效。
 - 产物：DLL 同目录的 `imagegl_plugin.lic`（插件按这个名字加载），以及同内容的 `license.lic`（`build/` 内的同名副本，方便按发布包命名取用）。
 - 私钥只在签名命令执行期间以 `licchk.key` 临时名存在于 `build/Release/.license-sign`，命令结束即删除。
 - 缺少私钥或缺少 CLI 时该步骤跳过并在配置输出里给出原因，不会产出许可证。
@@ -127,6 +129,8 @@ Set-Location $work
 
 `licchk` 从**当前目录**读 `licchk.key`，所以先复制私钥再进该目录。签名后文件变成 64 字节 magic 头 + 正文 + Base64 签名尾，此后不要再编辑或转换换行。
 
+正文里的 `expires` 会被插件执行：填客户到期日，需要续期就按新日期重签一份。不给 `expires` 表示该许可证永久有效。
+
 `verify` 只说明文件与 CLI 内置的公钥匹配；最终以插件加载结果为准。签发完成后删除 `$work`，不要把私钥副本留在临时目录。
 
 ### 5.3 部署
@@ -137,7 +141,7 @@ Set-Location $work
 $env:IMAGEGL_LICENSE_FILE = "D:\licenses\customer\imagegl_plugin.lic"
 ```
 
-插件按 DLL 所在目录找许可证，不是宿主 exe 的目录；校验结果每进程缓存一次，替换许可证后需重启宿主进程。
+插件按 DLL 所在目录找许可证，不是宿主 exe 的目录；校验结果每进程缓存一次，替换许可证后需重启宿主进程。成功结果会在本地日期跨天后自动重算，因此过期文件不必等重启才失效。
 
 ### 5.4 打进对外发布包
 
@@ -167,7 +171,9 @@ cmake --build build --config Release --target package_imagegl_plugin
 | --- | --- | --- |
 | `license file not found: ...` | 文件不在 DLL 同目录，`IMAGEGL_LICENSE_FILE` 未设置或路径错 | 放到 DLL 同目录或修正环境变量 |
 | `license signature is not valid` | 文件被编辑、换行被转换、签名不完整，或私钥与 DLL 内置公钥不匹配 | 用同一把私钥重新签名；确认 `licchk_key.inc` 与 `licchk.key.v1.0.0` 同源 |
-| `license was not issued for product=imagegl-plugin` | 正文缺少 `product=imagegl-plugin` | 补上该行后重新签名 |
+| `license was not issued for product=imagegl-plugin: found product=...` | 正文 `product` 不等于 `imagegl-plugin` | 改成 `product=imagegl-plugin` 后重新签名 |
+| `license has a malformed expires= value "..."` | `expires` 不是 `YYYY-MM-DD` | 修正日期格式后重新签名；不想限制期限就删掉该行 |
+| `license expired on YYYY-MM-DD` | 到期日早于本机当天 | 按新到期日重签，或确认客户端时钟正确 |
 | CLI `verify` 通过，但插件仍拒绝 | CLI 用自己编译时的公钥校验，未与 DLL 内置公钥比对 | 用当前 `build/licchk/licchk.h` 重编 CLI，或做端到端加载测试 |
 | Release 构建产出里没有 `.lic` | 缺 `license/licchk.key.v1.0.0` 或 `out/licchk.exe`，步骤被跳过 | 看配置/构建输出里的 `release license:` 提示，补齐输入 |
 | `genkey` 很慢 | 4096-bit RSA 生成 | 正常，耐心等待 |

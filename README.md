@@ -101,9 +101,9 @@ imagegl-plugin-win64-1.0.0/
 
 ## 许可校验与签发
 
-插件内置 `license/licchk_key.inc` 中的公钥：只能验证许可证，不能签发。每次 INVOKE 前会检查 DLL 同目录的 `imagegl_plugin.lic`，或 `IMAGEGL_LICENSE_FILE` 指向的文件（`src/license_check.cpp`）。
+插件内置 `license/licchk_key.inc` 中的公钥：只能验证许可证，不能签发。每次 INVOKE 前会检查 DLL 同目录的 `imagegl_plugin.lic`，或 `IMAGEGL_LICENSE_FILE` 指向的文件（`src/license_check.cpp`）。校验分三步：licchk 验签、`product` 必须等于 `imagegl-plugin`、可选的 `expires=YYYY-MM-DD` 未过期（到期当天仍有效；没有该字段即永久许可；格式非法直接拒绝）。结果按进程缓存，本地日期跨天后重新校验。
 
-Release 构建会自动签发随包许可证：用入库的 `license/licchk.key.v1.0.0` 签一份含 `product=imagegl-plugin` 的正文（`licensee`、`version`、`issued` 随构建写入），产出 DLL 同目录的 `imagegl_plugin.lic`；同内容再写一份 `license.lic` 留在 `build/`，供按发布包命名取用。私钥只在签名命令运行期间以临时名存在于构建目录，命令结束即删除。
+Release 构建会自动签发随包许可证：用入库的 `license/licchk.key.v1.0.0` 签一份含 `product=imagegl-plugin` 的正文（`licensee`、`version`、`issued` 随构建写入，不带 `expires`，即永久有效），产出 DLL 同目录的 `imagegl_plugin.lic`；同内容再写一份 `license.lic` 留在 `build/`，供按发布包命名取用。私钥只在签名命令运行期间以临时名存在于构建目录，命令结束即删除。
 
 私钥入库是为了让发布构建无需额外人工签名步骤；代价是拿到本仓库的人都能签出可用许可证。仓库只对内部开放，签发记录仍按 [`docs/license-issuance.md`](docs/license-issuance.md) 维护；一旦私钥外泄，只能重新 `genkey` 并重签所有在用许可证。
 
