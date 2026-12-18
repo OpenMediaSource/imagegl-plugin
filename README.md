@@ -18,7 +18,7 @@ ImageViewer 的 GPU 加速插件实现。它以**进程外插件**的形式工�
 | `IVP_OP_SDR2HDR` | SDR → HDR | `[0]` 输入 `[1]` 输出（打包 RGB10 LE） |
 | `IVP_OP_HDR2SDR` | HDR → SDR | `[0]` 输入 `[1]` 输出（RGB24/RGBA8） |
 
-插件在 `IvpPluginInfo` 里声明的能力集与上表一一对应（`IVP_CAP_*` 九项全开），插件 id 为 `imageviewer.gpu`，版本 `1.0.0`。
+插件在 `IvpPluginInfo` 里声明的能力集与上表一一对应（`IVP_CAP_*` 九项全开）。`IvpPluginInfo.name` 是插件自述名称 `imageviewer.gpu`，版本 `1.0.0`；宿主插件清单的条目 ID 由配置决定（legacy 固定为 `imagegl`，清单示例也沿用该 ID）。
 
 ## 目录
 
@@ -71,17 +71,18 @@ cmake --build build --config Release --target imagegl_plugin
 cmake --build build --config Release --target package_imagegl_plugin
 ```
 
-产物 `build/dist/imagegl-plugin-<arch>-<version>.zip`（Linux 下为 `.tar.gz`），解包即得到宿主期望的布局：
+产物 `build/dist/imagegl-plugin-<arch>-<version>.zip`（Linux 下为 `.tar.gz`），内容：
 
 ```text
 imagegl-plugin-win64-1.0.0/
   plugins/imagegl/imagegl_plugin.dll
   plugins/imagegl/imagegl_plugin.lic
-  README.txt        包内安装与排查说明（脚本生成，不含本仓库的签发细节）
-  SHA256SUMS.txt    上面两个文件的校验和
+  plugins.conf.example  清单配置示例（不生效，需合并进现有清单）
+  README.txt            包内安装与排查说明（脚本生成，不含本仓库的签发细节）
+  SHA256SUMS.txt        插件、许可证与清单示例的校验和
 ```
 
-把包里的 `plugins/` 拷到 ImageViewer 安装目录即可（与 `ImageViewerApp.exe` 同级）；整包解压进安装目录也能被识别——宿主同样会在 `<exe>/<bundle>/plugins/imagegl/` 下查找。打包脚本只收 DLL 与许可证：
+打包脚本只收 DLL、许可证与清单示例，并拒绝发布包内出现生效的 `plugins/plugins.conf`：
 
 - `LICENSE_ENFORCE=ON` 且 DLL 旁缺 `imagegl_plugin.lic` 时直接失败——Debug 构建不签发许可，所以出包必须 `--config Release`。
 - 私钥、`licchk.exe`、`.lib/.exp/.pdb` 一律不进包，脚本会兜底扫描并在命中时报错。
@@ -95,9 +96,27 @@ imagegl-plugin-win64-1.0.0/
 
 ## 在 ImageViewer 中使用
 
-用 `package_imagegl_plugin` 出的包，把里面的 `plugins/` 解到 ImageViewer 安装目录即可（宿主按 `<exe>/plugins/imagegl/` 发现插件并拉起沙箱进程）。许可门禁开启时，`.lic` 必须在 DLL 同目录，或用 `IMAGEGL_LICENSE_FILE` 指定路径。
+用 `package_imagegl_plugin` 出的包。目标目录的 `<exe>/plugins/plugins.conf` 是否存在决定宿主如何发现插件：
 
-端到端验证走主仓的 `ivplugin-host` 与 `ImageViewTest`：前者直接驱动本插件，后者通过进程外宿主跑完整链路。
+- **没有 `plugins/plugins.conf`**：把包里的 `plugins/` 复制到 ImageViewer 安装目录（与 `ImageViewerApp.exe` 同级）即可，宿主按 legacy 规则在 `<exe>/plugins/imagegl/` 查找并拉起沙箱。整包解压到安装目录下的子目录也能被识别（宿主会检查 `<exe>/<包目录>/plugins/imagegl/`）；也可用 `IMAGEVIEWER_PLUGIN_DIR` 指定插件目录。
+- **已有 `plugins/plugins.conf`**：宿主只按清单发现，legacy 目录查找不参与。复制 `plugins/imagegl/` 下的 DLL 与 `.lic`，再把包内 `plugins.conf.example` 的 `[imagegl]` 段合并进现有清单；不要用包内文件覆盖已有清单（本包不携带生效的 `plugins/plugins.conf`）。清单的 `path` 相对 `ImageViewerApp.exe` 所在目录解析；整包放在子目录时，路径必须包含该子目录，推荐直接复制 `plugins/imagegl/`。
+
+清单配置示例（Windows 包内容；其他平台以生成的 `plugins.conf.example` 为准）：
+
+```ini
+[imagegl]
+path=plugins/imagegl/imagegl_plugin.dll
+priority=100
+# sandbox=ivplugin-host.exe
+# op.watermark=50
+```
+
+- 建议固定使用清单 ID `imagegl`：`IMAGEVIEWER_PLUGIN_DLL` 在清单模式下只覆盖该条目（缺少时以 priority 0 补充），ImageViewer 的许可证界面也按该 ID 关联 `imagegl_plugin.lic`。使用其他 ID 仍可加载和校验许可证，但这两项按 ID 的联动不会生效。`IvpPluginInfo.name`（`imageviewer.gpu`）是插件自述名称，不是清单条目 ID。
+- `priority` 默认 `0`，越大越优先；同优先级按清单出现顺序。`op.<name>=<priority>` 只覆盖对应算子的优先级，可用名称：`format_convert`、`scale`、`restore`、`denoise`、`deblur`、`postprocess`、`watermark`、`sdr2hdr`、`hdr2sdr`。条目选择与失败处理见主仓 `ImageViewApp/plugins/ivplugin-client/README.md`。
+- 发现与沙箱环境变量：`IMAGEVIEWER_PLUGIN_MANIFEST` 显式指定清单路径，指定后缺失或解析失败不会降级到 legacy 查找；`IMAGEVIEWER_PLUGIN_SANDBOX` 覆盖所有条目的沙箱（默认 `<exe>/ivplugin-host(.exe)`）；`IMAGEVIEWER_PLUGIN_DIR` 只在无清单的 legacy 模式生效；`IMAGEVIEWER_PLUGIN_DLL` 在两种模式下都可用。
+- 每个清单条目启动独立的沙箱进程与 GL 上下文，会分别占用内存和显存；一般只注册一个 `imagegl` 条目，不要用多个 ID 重复注册同一份 DLL。各沙箱可共用 DLL 同目录的 `imagegl_plugin.lic`，也可统一用 `IMAGEGL_LICENSE_FILE` 指向同一份许可证。许可门禁开启时，`.lic` 必须在 DLL 同目录，或由 `IMAGEGL_LICENSE_FILE` 指定路径。
+
+端到端验证走主仓的 `ivplugin-host` 与 `ivplugin-client` 测试：前者直接驱动本插件，后者覆盖多插件清单发现与调度；`ImageViewTest` 保留 CPU 路径套件。
 
 ## 许可校验与签发
 

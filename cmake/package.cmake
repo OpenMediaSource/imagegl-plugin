@@ -2,9 +2,10 @@
 #
 # The plugin ships from this repository only: ImageViewer's portable package
 # deliberately carries neither imagegl_plugin.dll nor its license. This bundle
-# therefore holds both, already in the layout the host looks for
-# (<app>/plugins/imagegl/...), so it can be unpacked straight over an
-# ImageViewer installation.
+# therefore holds both in the legacy layout <app>/plugins/imagegl/, plus an
+# inactive plugins.conf.example. It never ships an active plugins/plugins.conf:
+# when the app already has a manifest, unpacking must not replace it, and the
+# user merges the example's [imagegl] entry instead.
 #
 # Script-mode entry point of the `package_imagegl_plugin` target.
 #
@@ -53,6 +54,8 @@ endif()
 
 set(PACKAGE_DIR "${OUTPUT_ROOT}/${PACKAGE_NAME}")
 set(PLUGIN_SUBDIR "plugins/imagegl")
+set(PACKAGED_PLUGIN_NAME "imagegl_plugin.dll")
+set(PACKAGED_PLUGIN_REL "${PLUGIN_SUBDIR}/${PACKAGED_PLUGIN_NAME}")
 
 file(REMOVE_RECURSE "${PACKAGE_DIR}")
 file(MAKE_DIRECTORY "${PACKAGE_DIR}/${PLUGIN_SUBDIR}")
@@ -60,9 +63,9 @@ file(MAKE_DIRECTORY "${PACKAGE_DIR}/${PLUGIN_SUBDIR}")
 # ---- Plugin DLL (the fixed file name the host loads) ----
 file(COPY "${PLUGIN_DLL}" DESTINATION "${PACKAGE_DIR}/${PLUGIN_SUBDIR}")
 get_filename_component(PLUGIN_DLL_NAME "${PLUGIN_DLL}" NAME)
-if(NOT PLUGIN_DLL_NAME STREQUAL "imagegl_plugin.dll")
+if(NOT "${PLUGIN_DLL_NAME}" STREQUAL "${PACKAGED_PLUGIN_NAME}")
     file(RENAME "${PACKAGE_DIR}/${PLUGIN_SUBDIR}/${PLUGIN_DLL_NAME}"
-                "${PACKAGE_DIR}/${PLUGIN_SUBDIR}/imagegl_plugin.dll")
+                "${PACKAGE_DIR}/${PACKAGED_PLUGIN_REL}")
 endif()
 message(STATUS "Packaged plugin DLL: ${PLUGIN_DLL}")
 
@@ -86,6 +89,37 @@ else()
     message(STATUS "License gate disabled - packaging without a license file")
 endif()
 
+# ---- Inactive multi-plugin manifest example ----
+# Never write plugins/plugins.conf: this bundle may be unpacked over an app that
+# already has one. The user merges this section instead of overwriting it.
+set(MANIFEST_EXAMPLE [[
+# ImageViewer multi-plugin manifest snippet for imagegl-plugin.
+# If <ImageViewer>/plugins/plugins.conf already exists, merge this [imagegl]
+# section into it; do not overwrite the existing manifest.
+# Relative paths resolve from the ImageViewer executable directory.
+[imagegl]
+path=%PLUGIN_PATH%
+priority=100
+
+# Optional: override the sandbox executable.
+# sandbox=ivplugin-host.exe
+
+# Optional: per-operation priority overrides; higher wins and default is 0.
+# op.format_convert=100
+# op.scale=100
+# op.restore=100
+# op.denoise=100
+# op.deblur=100
+# op.postprocess=100
+# op.watermark=100
+# op.sdr2hdr=100
+# op.hdr2sdr=100
+]])
+string(REPLACE "%PLUGIN_PATH%" "${PACKAGED_PLUGIN_REL}"
+    MANIFEST_EXAMPLE "${MANIFEST_EXAMPLE}")
+file(WRITE "${PACKAGE_DIR}/plugins.conf.example" "${MANIFEST_EXAMPLE}")
+set(MANIFEST_EXAMPLE_NAME "plugins.conf.example")
+
 # ---- Bundle README ----
 # Generated rather than copied from README.md: the repository readme covers
 # building from source and how the release signing key is managed, which is not
@@ -98,29 +132,65 @@ ImageViewer 的 GPU 加速插件（进程外插件，SDK 1.1.0 / wire v1 / ABI v
 
 安装
 ----
-把本包里的 plugins/ 目录整个复制到 ImageViewer 安装目录（与 ImageViewerApp.exe
-同级），或者直接把整个压缩包解压进 ImageViewer 安装目录（宿主会在
-<exe>/<包目录>/plugins/imagegl/ 下查找）：
+目标目录的 <exe>/plugins/plugins.conf 是否存在决定宿主如何发现插件：
+
+1. 没有 plugins/plugins.conf
+   把本包的 plugins/ 目录复制到 ImageViewer 安装目录（与 ImageViewerApp.exe
+   同级）。也可把整个压缩包解压进安装目录；legacy 查找会检查
+   <exe>/<包目录>/plugins/imagegl/。
+
+2. 已有 plugins/plugins.conf
+   宿主只按清单加载，legacy 目录查找不参与。复制 plugins/imagegl/ 下的 DLL
+   与许可证，再把本包 plugins.conf.example 中的 [imagegl] 段合并进现有
+   plugins/plugins.conf。不要覆盖已有清单；本包不携带生效的 plugins/plugins.conf。
+
+清单示例（实际路径以 plugins.conf.example 为准；path 相对 ImageViewerApp.exe
+所在目录）：
+
+  [imagegl]
+  path=%PLUGIN_PATH%
+  priority=100
+
+清单布局：
 
   ImageViewer/
     ImageViewerApp.exe
     ivplugin-host.exe              <- ImageViewer 绿色包自带，不要替换
-    plugins/imagegl/imagegl_plugin.dll
+    plugins/plugins.conf           <- 仅已有清单或新建清单时出现
+    %PLUGIN_PATH%
     plugins/imagegl/imagegl_plugin.lic
 
-宿主按 <exe>/plugins/imagegl/imagegl_plugin.dll 查找插件，也接受环境变量覆盖：
-IMAGEVIEWER_PLUGIN_DLL 直接指向 DLL，IMAGEVIEWER_PLUGIN_DIR 指向插件目录。
+清单说明
+--------
+- 推荐固定使用清单 ID imagegl：IMAGEVIEWER_PLUGIN_DLL 在清单模式下只覆盖该
+  条目（缺少时以 priority 0 补充），ImageViewer 的许可证界面也按该 ID 关联
+  imagegl_plugin.lic。其他 ID 仍可加载与校验，但不获得这两项联动。
+- IvpPluginInfo.name（imageviewer.gpu）是插件自述名称，不是清单条目 ID。
+- priority 默认 0，越大越优先；同优先级按清单出现顺序。op.<name>=<priority>
+  只为对应算子覆盖优先级，可用名称：format_convert、scale、restore、denoise、
+  deblur、postprocess、watermark、sdr2hdr、hdr2sdr。
+- 每个清单条目启动独立的沙箱进程与 GL 上下文，会分别占用内存和显存；一般只
+  注册一个 imagegl 条目，不要用多个 ID 重复注册同一份 DLL。
+- 发现与沙箱环境变量：
+  IMAGEVIEWER_PLUGIN_MANIFEST 显式指定清单路径（指定后缺失或解析失败不会
+    降级到 legacy 查找）
+  IMAGEVIEWER_PLUGIN_SANDBOX  覆盖所有条目的沙箱（默认 <exe>/ivplugin-host）
+  IMAGEVIEWER_PLUGIN_DIR      只在无清单的 legacy 模式生效
+  IMAGEVIEWER_PLUGIN_DLL      直接指定插件文件；清单模式下只作用于 imagegl
 
 许可证
 ------
 插件在每次 INVOKE 前校验 DLL 同目录的 imagegl_plugin.lic（或用 IMAGEGL_LICENSE_FILE
-指定路径）。缺许可证时调用会退化为 CPU 路径，不会崩溃。本包许可证的正文标签为
+指定路径）。缺许可证时调用会退化为 CPU 路径，不会崩溃。多个沙箱可共用 DLL 同目录
+的许可证，或统一用 IMAGEGL_LICENSE_FILE 指向同一份文件。本包许可证的正文标签为
 product=imagegl-plugin、version=%VERSION%。
 
 排查
 ----
-- 日志出现 "image plugin not found"：插件不在 plugins/imagegl/ 下，或路径被环境变量
-  指到了别处。
+- 日志出现 "image plugin not found"：
+  - 已有 plugins/plugins.conf：确认其中有 [imagegl] 段且 path 指向实际文件。
+  - 没有 plugins/plugins.conf：确认插件位于 plugins/imagegl/ 或被环境变量
+    指到了正确位置。
 - 日志出现 "ivplugin-host not found"：ImageViewer 目录里缺沙箱宿主，用完整绿色包。
 - 日志出现 "exports no ivPluginGetApiV1"：插件与本 ImageViewer
   的 SDK 契约不匹配，换配套版本的包。
@@ -128,19 +198,28 @@ product=imagegl-plugin、version=%VERSION%。
 本包不含私钥、签名工具与任何构建中间产物。
 ]])
 string(REPLACE "%VERSION%" "${VERSION}" BUNDLE_README "${BUNDLE_README}")
+string(REPLACE "%PLUGIN_PATH%" "${PACKAGED_PLUGIN_REL}"
+    BUNDLE_README "${BUNDLE_README}")
 file(WRITE "${PACKAGE_DIR}/README.txt" "${BUNDLE_README}")
 
 # ---- Integrity manifest ----
 set(SHA256_SUMS "")
-file(SHA256 "${PACKAGE_DIR}/${PLUGIN_SUBDIR}/imagegl_plugin.dll" DLL_SHA256)
-string(APPEND SHA256_SUMS "${DLL_SHA256}  ${PLUGIN_SUBDIR}/imagegl_plugin.dll\n")
+file(SHA256 "${PACKAGE_DIR}/${PACKAGED_PLUGIN_REL}" DLL_SHA256)
+string(APPEND SHA256_SUMS "${DLL_SHA256}  ${PACKAGED_PLUGIN_REL}\n")
 if(EXISTS "${PACKAGE_DIR}/${PLUGIN_SUBDIR}/imagegl_plugin.lic")
     file(SHA256 "${PACKAGE_DIR}/${PLUGIN_SUBDIR}/imagegl_plugin.lic" LIC_SHA256)
     string(APPEND SHA256_SUMS "${LIC_SHA256}  ${PLUGIN_SUBDIR}/imagegl_plugin.lic\n")
 endif()
+file(SHA256 "${PACKAGE_DIR}/${MANIFEST_EXAMPLE_NAME}" MANIFEST_SHA256)
+string(APPEND SHA256_SUMS "${MANIFEST_SHA256}  ${MANIFEST_EXAMPLE_NAME}\n")
 file(WRITE "${PACKAGE_DIR}/SHA256SUMS.txt" "${SHA256_SUMS}")
 
-# ---- Release gate: signing material must never travel with the bundle ----
+# ---- Release gate: signing material and active host config must not travel ----
+if(EXISTS "${PACKAGE_DIR}/plugins/plugins.conf")
+    message(FATAL_ERROR
+        "Release bundle must not contain an active plugins/plugins.conf: "
+        "ship plugins.conf.example and merge [imagegl] into the installed manifest instead")
+endif()
 file(GLOB_RECURSE FORBIDDEN_FILES
     "${PACKAGE_DIR}/*.key"
     "${PACKAGE_DIR}/*.lib"

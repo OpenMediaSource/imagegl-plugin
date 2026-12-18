@@ -18,7 +18,7 @@ The plugin implements the contract published by [ImagePluginSDK](https://github.
 | `IVP_OP_SDR2HDR` | SDR to HDR | `[0]` in, `[1]` out (packed RGB10 LE) |
 | `IVP_OP_HDR2SDR` | HDR to SDR | `[0]` in, `[1]` out (RGB24/RGBA8) |
 
-The capability mask advertised in `IvpPluginInfo` matches this table one-to-one (all nine `IVP_CAP_*` bits). Plugin id is `imageviewer.gpu`, version `1.0.0`.
+The capability mask advertised in `IvpPluginInfo` matches this table one-to-one (all nine `IVP_CAP_*` bits). `IvpPluginInfo.name` is the informational plugin name `imageviewer.gpu`, version `1.0.0`; a manifest entry ID is chosen by host configuration (the legacy ID is `imagegl`, which the manifest examples keep).
 
 ## Layout
 
@@ -70,9 +70,27 @@ When a submodule was never fetched, CMake fails immediately and prints the comma
 
 ## Using it from ImageViewer
 
-Drop `imagegl_plugin.dll` into `plugins/imagegl/` of the ImageViewer build output and the host discovers and launches it. With the license gate enabled, put the signed `.lic` beside the DLL or point `IMAGEGL_LICENSE_FILE` at it.
+Build and unpack the bundle produced by `package_imagegl_plugin`. Whether `<exe>/plugins/plugins.conf` exists determines how the host discovers plugins:
 
-End-to-end verification runs through `ivplugin-host` (drives this plugin directly) and `ImageViewTest` (exercises the full out-of-process path) in the ImageViewer repository.
+- **No `plugins/plugins.conf`**: copy the bundle's `plugins/` directory into the ImageViewer installation next to `ImageViewerApp.exe`; legacy discovery finds `<exe>/plugins/imagegl/` and launches the sandbox. Unpacking the whole bundle into a subdirectory of the installation also works (`<exe>/<bundle>/plugins/imagegl/` is checked), and `IMAGEVIEWER_PLUGIN_DIR` can point at the plugin directory.
+- **Existing `plugins/plugins.conf`**: discovery is manifest-only and legacy directory lookup is skipped. Copy the DLL and `.lic` from `plugins/imagegl/` and merge the `[imagegl]` section from the bundle's `plugins.conf.example` into the existing manifest. Do not overwrite the existing file with a bundle file; the bundle does not ship an active `plugins/plugins.conf`. Manifest `path` values resolve relative to the `ImageViewerApp.exe` directory; if the bundle is unpacked under a subdirectory, include that directory in `path` (copying `plugins/imagegl/` directly is recommended).
+
+Windows manifest example (the bundled `plugins.conf.example` is generated with the actual plugin path):
+
+```ini
+[imagegl]
+path=plugins/imagegl/imagegl_plugin.dll
+priority=100
+# sandbox=ivplugin-host.exe
+# op.watermark=50
+```
+
+- Keep the manifest ID `imagegl`: in manifest mode `IMAGEVIEWER_PLUGIN_DLL` only overrides that entry (or appends it at priority 0 when missing), and ImageViewer's license panel associates `imagegl_plugin.lic` by this ID. Another ID still loads and verifies, but those ID-based integrations do not apply. `IvpPluginInfo.name` (`imageviewer.gpu`) is the plugin's informational name, not the manifest entry ID.
+- `priority` defaults to `0` and higher wins; ties follow manifest order. `op.<name>=<priority>` overrides only that operation; valid names are `format_convert`, `scale`, `restore`, `denoise`, `deblur`, `postprocess`, `watermark`, `sdr2hdr`, `hdr2sdr`. See `ImageViewApp/plugins/ivplugin-client/README.md` in the ImageViewer repository for dispatch and failure handling.
+- Discovery/sandbox environment variables: `IMAGEVIEWER_PLUGIN_MANIFEST` selects an explicit manifest (missing or invalid never falls back to legacy); `IMAGEVIEWER_PLUGIN_SANDBOX` overrides every entry's sandbox (default `<exe>/ivplugin-host(.exe)`); `IMAGEVIEWER_PLUGIN_DIR` applies only to no-manifest legacy discovery; `IMAGEVIEWER_PLUGIN_DLL` works in both modes.
+- Each manifest entry starts its own sandbox process and GL context, with separate memory and VRAM cost. Normally register one `imagegl` entry rather than registering the same DLL under multiple IDs. All sandboxes can share the `imagegl_plugin.lic` beside the DLL, or use `IMAGEGL_LICENSE_FILE` to point at one license file. With the license gate enabled, the `.lic` must sit beside the DLL or be named by `IMAGEGL_LICENSE_FILE`.
+
+End-to-end verification runs through `ivplugin-host` (drives this plugin directly) and the `ivplugin-client` tests (multi-plugin manifest discovery and dispatch) in the ImageViewer repository; `ImageViewTest` keeps the CPU-path suites.
 
 ## License gate and issuance
 

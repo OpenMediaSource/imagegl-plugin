@@ -251,9 +251,10 @@ endif()
 # package deliberately carries neither the DLL nor its license, so nothing here
 # depends on the app repository and nothing from here ends up in it.
 #
-# The bundle already uses the layout the host looks for
-# (<app>/plugins/imagegl/imagegl_plugin.dll + imagegl_plugin.lic), so unpacking
-# it over an ImageViewer installation is the whole install step. Build with
+# The bundle uses the legacy layout (<app>/plugins/imagegl/...) and carries an
+# inactive plugins.conf.example. Without a manifest the host discovers the
+# legacy layout directly; if ImageViewer already has plugins/plugins.conf, the
+# user merges [imagegl] instead of overwriting the manifest. Build with
 # --config Release: Debug builds do not sign a license and the packaging step
 # then fails on purpose when the license gate is compiled in.
 if(WIN32)
