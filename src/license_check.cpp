@@ -26,6 +26,8 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#elif defined(__unix__) || defined(__APPLE__)
+#include <dlfcn.h>
 #endif
 
 namespace ImageGL
@@ -61,6 +63,16 @@ namespace
         std::string full(path, length);
         const size_t slash = full.find_last_of("\\/");
         return slash == std::string::npos ? full : full.substr(0, slash + 1);
+#elif defined(__unix__) || defined(__APPLE__)
+        // Linux sandboxes inherit an arbitrary working directory, so the
+        // license lookup has to resolve the shared object's own location.
+        Dl_info info = {};
+        if (dladdr(static_cast<const void*>(&g_mutex), &info) == 0 ||
+            info.dli_fname == nullptr || info.dli_fname[0] == '\0')
+            return std::string();
+        const std::string full(info.dli_fname);
+        const size_t slash = full.find_last_of("/\\");
+        return slash == std::string::npos ? full : full.substr(0, slash + 1);
 #else
         return std::string();
 #endif
@@ -80,7 +92,8 @@ namespace
     }
 
     // Where the license is expected: an explicit override first, otherwise next
-    // to the DLL, so a portable package can simply carry the file alongside it.
+    // to the plugin shared library, so a portable package can simply carry the
+    // file alongside it.
     std::string LicensePath(void)
     {
         const char* override = std::getenv("IMAGEGL_LICENSE_FILE");
@@ -216,7 +229,7 @@ namespace
         {
             g_lastError = "license file not found: " +
                 (path.empty() ? std::string(kLicenseFileName) : path) +
-                " (place it next to the plugin DLL or set IMAGEGL_LICENSE_FILE)";
+                " (place it next to the plugin or set IMAGEGL_LICENSE_FILE)";
             return false;
         }
 

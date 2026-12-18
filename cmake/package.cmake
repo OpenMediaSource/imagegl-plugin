@@ -1,20 +1,22 @@
 # Assemble the standalone imagegl-plugin release bundle.
 #
-# The plugin ships from this repository only: ImageViewer's portable package
-# deliberately carries neither imagegl_plugin.dll nor its license. This bundle
-# therefore holds both in the legacy layout <app>/plugins/imagegl/, plus an
-# inactive plugins.conf.example. It never ships an active plugins/plugins.conf:
-# when the app already has a manifest, unpacking must not replace it, and the
-# user merges the example's [imagegl] entry instead.
+# The plugin ships from this repository only: ImageViewer's portable packages
+# deliberately carry neither the plugin shared library nor its license. This
+# bundle therefore holds both in the legacy layout <app>/plugins/imagegl/, plus
+# an inactive plugins.conf.example. It never ships an active
+# plugins/plugins.conf: when the app already has a manifest, unpacking must not
+# replace it, and the user merges the example's [imagegl] entry instead.
 #
 # Script-mode entry point of the `package_imagegl_plugin` target.
 #
 # Inputs:
-#   PLUGIN_DLL       built imagegl_plugin.dll (required)
+#   PLUGIN_DLL       built plugin shared library (required)
+#   PLUGIN_FILE_NAME built file name; must match the target platform's loader name
+#   PLATFORM         windows | linux (default: inferred from the host in script mode)
 #   VERSION          plugin version, used in the bundle name and README
 #   OUTPUT_ROOT      dist directory (default: <cwd>/dist)
 #   PACKAGE_NAME     bundle folder / archive stem (default imagegl-plugin-<version>)
-#   PACKAGE_FORMAT   zip | gnutar (default: zip on Windows, gnutar elsewhere)
+#   PACKAGE_FORMAT   zip | gnutar (default: zip for Windows, gnutar otherwise)
 #   LICENSE_ENFORCE  1 when the build compiles the license gate, so the bundle
 #                    must contain a license
 
@@ -23,6 +25,38 @@ if(NOT DEFINED PLUGIN_DLL)
 endif()
 if(NOT EXISTS "${PLUGIN_DLL}")
     message(FATAL_ERROR "PLUGIN_DLL does not exist: ${PLUGIN_DLL}")
+endif()
+
+if(NOT DEFINED PLATFORM)
+    if(WIN32)
+        set(PLATFORM "windows")
+    else()
+        set(PLATFORM "linux")
+    endif()
+endif()
+if(PLATFORM STREQUAL "windows")
+    set(EXPECTED_PLUGIN_NAME "imagegl_plugin.dll")
+    set(SANDBOX_FILE_NAME "ivplugin-host.exe")
+elseif(PLATFORM STREQUAL "linux")
+    set(EXPECTED_PLUGIN_NAME "libimagegl_plugin.so")
+    set(SANDBOX_FILE_NAME "ivplugin-host")
+else()
+    message(FATAL_ERROR "Unsupported PLATFORM: ${PLATFORM}")
+endif()
+
+get_filename_component(ACTUAL_PLUGIN_NAME "${PLUGIN_DLL}" NAME)
+if(NOT DEFINED PLUGIN_FILE_NAME)
+    set(PLUGIN_FILE_NAME "${ACTUAL_PLUGIN_NAME}")
+endif()
+if(NOT ACTUAL_PLUGIN_NAME STREQUAL PLUGIN_FILE_NAME)
+    message(FATAL_ERROR
+        "PLUGIN_FILE_NAME (${PLUGIN_FILE_NAME}) does not match the built file "
+        "(${ACTUAL_PLUGIN_NAME})")
+endif()
+if(NOT PLUGIN_FILE_NAME STREQUAL EXPECTED_PLUGIN_NAME)
+    message(FATAL_ERROR
+        "Plugin built for ${PLATFORM} is named ${PLUGIN_FILE_NAME}; "
+        "the host loads ${EXPECTED_PLUGIN_NAME}")
 endif()
 
 if(NOT DEFINED VERSION)
@@ -35,7 +69,7 @@ if(NOT DEFINED PACKAGE_NAME)
     set(PACKAGE_NAME "imagegl-plugin-${VERSION}")
 endif()
 if(NOT DEFINED PACKAGE_FORMAT)
-    if(WIN32)
+    if(PLATFORM STREQUAL "windows")
         set(PACKAGE_FORMAT "zip")
     else()
         set(PACKAGE_FORMAT "gnutar")
@@ -54,26 +88,22 @@ endif()
 
 set(PACKAGE_DIR "${OUTPUT_ROOT}/${PACKAGE_NAME}")
 set(PLUGIN_SUBDIR "plugins/imagegl")
-set(PACKAGED_PLUGIN_NAME "imagegl_plugin.dll")
+set(PACKAGED_PLUGIN_NAME "${PLUGIN_FILE_NAME}")
 set(PACKAGED_PLUGIN_REL "${PLUGIN_SUBDIR}/${PACKAGED_PLUGIN_NAME}")
 
 file(REMOVE_RECURSE "${PACKAGE_DIR}")
 file(MAKE_DIRECTORY "${PACKAGE_DIR}/${PLUGIN_SUBDIR}")
 
-# ---- Plugin DLL (the fixed file name the host loads) ----
+# ---- Plugin shared library (the fixed file name the host loads) ----
 file(COPY "${PLUGIN_DLL}" DESTINATION "${PACKAGE_DIR}/${PLUGIN_SUBDIR}")
-get_filename_component(PLUGIN_DLL_NAME "${PLUGIN_DLL}" NAME)
-if(NOT "${PLUGIN_DLL_NAME}" STREQUAL "${PACKAGED_PLUGIN_NAME}")
-    file(RENAME "${PACKAGE_DIR}/${PLUGIN_SUBDIR}/${PLUGIN_DLL_NAME}"
-                "${PACKAGE_DIR}/${PACKAGED_PLUGIN_REL}")
-endif()
-message(STATUS "Packaged plugin DLL: ${PLUGIN_DLL}")
+message(STATUS "Packaged plugin: ${PLUGIN_DLL}")
 
 # ---- License ----
-# The Release POST_BUILD step signs imagegl_plugin.lic into the DLL directory,
-# so the bundle picks it up from there. license.lic is the same bytes under a
-# package-facing name and stays a build-directory artifact: the plugin only ever
-# loads imagegl_plugin.lic, and one license file per bundle is enough.
+# The Release POST_BUILD step signs imagegl_plugin.lic into the plugin
+# directory, so the bundle picks it up from there. license.lic is the same
+# bytes under a package-facing name and stays a build-directory artifact: the
+# plugin only ever loads imagegl_plugin.lic, and one license file per bundle
+# is enough.
 get_filename_component(PLUGIN_BIN_DIR "${PLUGIN_DLL}" DIRECTORY)
 set(PLUGIN_LIC "${PLUGIN_BIN_DIR}/imagegl_plugin.lic")
 if(EXISTS "${PLUGIN_LIC}")
@@ -102,7 +132,7 @@ path=%PLUGIN_PATH%
 priority=100
 
 # Optional: override the sandbox executable.
-# sandbox=ivplugin-host.exe
+# sandbox=%SANDBOX_NAME%
 
 # Optional: per-operation priority overrides; higher wins and default is 0.
 # op.format_convert=100
@@ -116,6 +146,8 @@ priority=100
 # op.hdr2sdr=100
 ]])
 string(REPLACE "%PLUGIN_PATH%" "${PACKAGED_PLUGIN_REL}"
+    MANIFEST_EXAMPLE "${MANIFEST_EXAMPLE}")
+string(REPLACE "%SANDBOX_NAME%" "${SANDBOX_FILE_NAME}"
     MANIFEST_EXAMPLE "${MANIFEST_EXAMPLE}")
 file(WRITE "${PACKAGE_DIR}/plugins.conf.example" "${MANIFEST_EXAMPLE}")
 set(MANIFEST_EXAMPLE_NAME "plugins.conf.example")
@@ -135,17 +167,18 @@ ImageViewer 的 GPU 加速插件（进程外插件，SDK 1.1.0 / wire v1 / ABI v
 目标目录的 <exe>/plugins/plugins.conf 是否存在决定宿主如何发现插件：
 
 1. 没有 plugins/plugins.conf
-   把本包的 plugins/ 目录复制到 ImageViewer 安装目录（与 ImageViewerApp.exe
-   同级）。也可把整个压缩包解压进安装目录；legacy 查找会检查
+   把本包的 plugins/ 目录复制到 ImageViewer 安装目录（与 ImageViewer
+   主程序同级）。也可把整个压缩包解压进安装目录；legacy 查找会检查
    <exe>/<包目录>/plugins/imagegl/。
 
 2. 已有 plugins/plugins.conf
-   宿主只按清单加载，legacy 目录查找不参与。复制 plugins/imagegl/ 下的 DLL
-   与许可证，再把本包 plugins.conf.example 中的 [imagegl] 段合并进现有
-   plugins/plugins.conf。不要覆盖已有清单；本包不携带生效的 plugins/plugins.conf。
+   宿主只按清单加载，legacy 目录查找不参与。复制 plugins/imagegl/ 下的
+   插件动态库与许可证，再把本包 plugins.conf.example 中的 [imagegl] 段合并进
+   现有 plugins/plugins.conf。不要覆盖已有清单；本包不携带生效的
+   plugins/plugins.conf。
 
-清单示例（实际路径以 plugins.conf.example 为准；path 相对 ImageViewerApp.exe
-所在目录）：
+清单示例（实际路径以 plugins.conf.example 为准；path 相对 ImageViewer
+主程序所在目录）：
 
   [imagegl]
   path=%PLUGIN_PATH%
@@ -154,8 +187,8 @@ ImageViewer 的 GPU 加速插件（进程外插件，SDK 1.1.0 / wire v1 / ABI v
 清单布局：
 
   ImageViewer/
-    ImageViewerApp.exe
-    ivplugin-host.exe              <- ImageViewer 绿色包自带，不要替换
+    ImageViewer 主程序
+    %SANDBOX_NAME%              <- ImageViewer 绿色包自带，不要替换
     plugins/plugins.conf           <- 仅已有清单或新建清单时出现
     %PLUGIN_PATH%
     plugins/imagegl/imagegl_plugin.lic
@@ -170,20 +203,20 @@ ImageViewer 的 GPU 加速插件（进程外插件，SDK 1.1.0 / wire v1 / ABI v
   只为对应算子覆盖优先级，可用名称：format_convert、scale、restore、denoise、
   deblur、postprocess、watermark、sdr2hdr、hdr2sdr。
 - 每个清单条目启动独立的沙箱进程与 GL 上下文，会分别占用内存和显存；一般只
-  注册一个 imagegl 条目，不要用多个 ID 重复注册同一份 DLL。
+  注册一个 imagegl 条目，不要用多个 ID 重复注册同一份插件动态库。
 - 发现与沙箱环境变量：
   IMAGEVIEWER_PLUGIN_MANIFEST 显式指定清单路径（指定后缺失或解析失败不会
     降级到 legacy 查找）
-  IMAGEVIEWER_PLUGIN_SANDBOX  覆盖所有条目的沙箱（默认 <exe>/ivplugin-host）
+  IMAGEVIEWER_PLUGIN_SANDBOX  覆盖所有条目的沙箱（默认 <exe>/%SANDBOX_NAME%）
   IMAGEVIEWER_PLUGIN_DIR      只在无清单的 legacy 模式生效
   IMAGEVIEWER_PLUGIN_DLL      直接指定插件文件；清单模式下只作用于 imagegl
 
 许可证
 ------
-插件在每次 INVOKE 前校验 DLL 同目录的 imagegl_plugin.lic（或用 IMAGEGL_LICENSE_FILE
-指定路径）。缺许可证时调用会退化为 CPU 路径，不会崩溃。多个沙箱可共用 DLL 同目录
-的许可证，或统一用 IMAGEGL_LICENSE_FILE 指向同一份文件。本包许可证的正文标签为
-product=imagegl-plugin、version=%VERSION%。
+插件在每次 INVOKE 前校验插件动态库同目录的 imagegl_plugin.lic（或用
+IMAGEGL_LICENSE_FILE 指定路径）。缺许可证时调用会退化为 CPU 路径，不会崩溃。
+多个沙箱可共用动态库同目录的许可证，或统一用 IMAGEGL_LICENSE_FILE 指向
+同一份文件。本包许可证的正文标签为 product=imagegl-plugin、version=%VERSION%。
 
 排查
 ----
@@ -191,12 +224,18 @@ product=imagegl-plugin、version=%VERSION%。
   - 已有 plugins/plugins.conf：确认其中有 [imagegl] 段且 path 指向实际文件。
   - 没有 plugins/plugins.conf：确认插件位于 plugins/imagegl/ 或被环境变量
     指到了正确位置。
-- 日志出现 "ivplugin-host not found"：ImageViewer 目录里缺沙箱宿主，用完整绿色包。
+- 日志出现 "ivplugin-host not found"：ImageViewer 目录里缺沙箱宿主，用完整
+  绿色包。
 - 日志出现 "exports no ivPluginGetApiV1"：插件与本 ImageViewer
   的 SDK 契约不匹配，换配套版本的包。
 
 本包不含私钥、签名工具与任何构建中间产物。
 ]])
+string(REPLACE "%VERSION%" "${VERSION}" BUNDLE_README "${BUNDLE_README}")
+string(REPLACE "%PLUGIN_PATH%" "${PACKAGED_PLUGIN_REL}"
+    BUNDLE_README "${BUNDLE_README}")
+string(REPLACE "%SANDBOX_NAME%" "${SANDBOX_FILE_NAME}"
+    BUNDLE_README "${BUNDLE_README}")
 string(REPLACE "%VERSION%" "${VERSION}" BUNDLE_README "${BUNDLE_README}")
 string(REPLACE "%PLUGIN_PATH%" "${PACKAGED_PLUGIN_REL}"
     BUNDLE_README "${BUNDLE_README}")
@@ -225,6 +264,9 @@ file(GLOB_RECURSE FORBIDDEN_FILES
     "${PACKAGE_DIR}/*.lib"
     "${PACKAGE_DIR}/*.exp"
     "${PACKAGE_DIR}/*.pdb"
+    "${PACKAGE_DIR}/*.obj"
+    "${PACKAGE_DIR}/*.o"
+    "${PACKAGE_DIR}/*.a"
     "${PACKAGE_DIR}/licchk*")
 if(FORBIDDEN_FILES)
     message(FATAL_ERROR

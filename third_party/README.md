@@ -89,10 +89,11 @@ include path. The generation step only runs when `IMAGEGL_LICENSE_ENFORCE` is
 
 `license/licchk_key.inc` contains the *public* key only. The matching private key
 is committed on purpose as `license/licchk.key.v1.0.0`: it is what lets a Release
-build sign the license that ships next to the DLL (`tools/sign_release_license.cmake`,
-see `tools/` and `CMakeLists.txt`). The trade-off is deliberate - anyone able to
-read this repository can sign a license that the plugin accepts. `license/licchk.key.template`
-is only the format reference and is never usable.
+build sign the license that ships next to the plugin shared library
+(`tools/sign_release_license.cmake`, see `tools/` and `CMakeLists.txt`). The
+trade-off is deliberate - anyone able to read this repository can sign a license
+that the plugin accepts. `license/licchk.key.template` is only the format
+reference and is never usable.
 
 `licchk genkey` writes a new pair and rewrites the header configuration block, so
 running it again invalidates every license already issued. It also changes the
@@ -102,16 +103,28 @@ intend to re-sign everything.
 
 ### Building the signing CLI
 
-The CLI (`third_party/licchk/licchk.c`) is not part of the build. Compile it
-outside the submodule so the checkout stays clean, against the *generated*
-header - `licchk verify` needs the same magic the plugin was built with:
+The CLI (`third_party/licchk/licchk.c`) is a build-time host tool, not part of
+the plugin target. It must be compiled for the machine running the build and
+against the *generated* header - `licchk verify` needs the same magic and public
+key the plugin was built with:
+
+- `scripts/build_windows.cmd` builds the generated header, compiles the x64 host
+  `out/licchk.exe` (even for the ARM64 cross build) and then builds/signs/packages.
+- `docker/build_linux.sh` does the same inside the x64 builder container and
+  produces `out/licchk` for both Linux architectures.
+
+The helper project `cmake/licchk_cli/` copies `licchk.c` into its build tree so
+`#include "licchk.h"` resolves against the generated header instead of the
+upstream placeholder beside the submodule source. Manual host build after
+generating the header:
 
 ```sh
-cmake -S . -B build -A x64
-cmake --build build --target imagegl_plugin
-
-cmake -E copy third_party/licchk/licchk.c build/licchk/licchk.c
-cl /nologo /w /D__inline__=inline /Ibuild/licchk build/licchk/licchk.c /Fe:out/licchk.exe
+cmake --build build-win-x64 --config Release --target licchk_header
+cmake -S cmake/licchk_cli -B build-licchk -G "Visual Studio 17 2022" -A x64 \
+  -DLICCHK_SOURCE=<repo>/third_party/licchk/licchk.c \
+  -DLICCHK_INCLUDE_DIR=<repo>/build-win-x64/licchk \
+  -DLICCHK_OUTPUT_DIR=<repo>/out
+cmake --build build-licchk --config Release
 ```
 
 Use `out/licchk.exe` from a VS developer prompt:
@@ -120,6 +133,10 @@ Use `out/licchk.exe` from a VS developer prompt:
 out/licchk.exe sign  path/to/imagegl_plugin.lic
 out/licchk.exe verify path/to/imagegl_plugin.lic
 ```
+
+On Linux the CLI is `out/licchk` (`licchk` in the Docker container). Pass its
+path as `IMAGEGL_LICCHK_EXE` when configuring cross builds; the CLI runs on the
+host and only reads/signs license files for the target output directory.
 
 ### Issuing licenses
 

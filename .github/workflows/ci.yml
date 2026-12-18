@@ -1,0 +1,62 @@
+# Pull-request / push gate: compile and package the four Linux and Windows
+# release bundles. This is a packaging build gate only; runtime plugin loading
+# and GPU/operator tests are not run here.
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+    tags-ignore: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: 4
+
+jobs:
+  windows:
+    name: Windows / ${{ matrix.arch }}
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      # procshaders.py and gen_licchk_header.py run during the build.
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build and package
+        shell: cmd
+        run: scripts\build_windows.cmd -Arch ${{ matrix.arch }}
+
+  linux:
+    name: Linux / ${{ matrix.arch }}
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            bundle_arch: linux-x64
+          - arch: arm64
+            bundle_arch: linux-arm64
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build and package in Docker
+        run: bash docker/build_linux.sh --arch ${{ matrix.arch }}

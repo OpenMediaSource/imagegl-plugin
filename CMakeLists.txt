@@ -16,6 +16,11 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# The plugin shared library links the static ImageGL, glad and glfw archives.
+if(UNIX)
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif()
+
 if(MSVC)
     # Match ImageViewer's static CRT so the archive can be linked into the
     # portable app without an app-local MSVCP/VCRUNTIME DLL.
@@ -203,9 +208,14 @@ set_target_properties(imagegl_plugin PROPERTIES OUTPUT_NAME "imagegl_plugin")
 set(IMAGEGL_LICENSE_KEY
     "${CMAKE_CURRENT_SOURCE_DIR}/license/licchk.key.v1.0.0"
     CACHE FILEPATH "Private key that signs the bundled Release license")
+if(WIN32)
+    set(_imagegl_licchk_default "${CMAKE_CURRENT_SOURCE_DIR}/out/licchk.exe")
+else()
+    set(_imagegl_licchk_default "${CMAKE_CURRENT_SOURCE_DIR}/out/licchk")
+endif()
 set(IMAGEGL_LICCHK_EXE
-    "${CMAKE_CURRENT_SOURCE_DIR}/out/licchk.exe"
-    CACHE FILEPATH "licchk CLI used to sign the bundled Release license")
+    "${_imagegl_licchk_default}"
+    CACHE FILEPATH "Host-architecture licchk CLI used to sign the bundled Release license")
 set(IMAGEGL_LICENSE_PRODUCT
     "imagegl-plugin"
     CACHE STRING "Product tag the bundled Release license carries")
@@ -248,8 +258,9 @@ endif()
 
 # ---- Standalone release bundle ----
 # The plugin is published from this repository alone; ImageViewer's portable
-# package deliberately carries neither the DLL nor its license, so nothing here
-# depends on the app repository and nothing from here ends up in it.
+# packages deliberately carry neither the plugin shared library nor its license,
+# so nothing here depends on the app repository and nothing from here ends up
+# in it.
 #
 # The bundle uses the legacy layout (<app>/plugins/imagegl/...) and carries an
 # inactive plugins.conf.example. Without a manifest the host discovers the
@@ -258,12 +269,14 @@ endif()
 # --config Release: Debug builds do not sign a license and the packaging step
 # then fails on purpose when the license gate is compiled in.
 if(WIN32)
+    set(IMAGEGL_PACKAGE_PLATFORM "windows")
     if(CMAKE_GENERATOR_PLATFORM MATCHES "ARM64")
         set(IMAGEGL_PACKAGE_ARCH "win-arm64")
     else()
-        set(IMAGEGL_PACKAGE_ARCH "win64")
+        set(IMAGEGL_PACKAGE_ARCH "win-x64")
     endif()
 else()
+    set(IMAGEGL_PACKAGE_PLATFORM "linux")
     if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|ARM64)$")
         set(IMAGEGL_PACKAGE_ARCH "linux-arm64")
     else()
@@ -275,6 +288,8 @@ set(IMAGEGL_PACKAGE_NAME "imagegl-plugin-${IMAGEGL_PACKAGE_ARCH}-${PROJECT_VERSI
 add_custom_target(package_imagegl_plugin
     COMMAND ${CMAKE_COMMAND}
         "-DPLUGIN_DLL=$<TARGET_FILE:imagegl_plugin>"
+        "-DPLUGIN_FILE_NAME=$<TARGET_FILE_NAME:imagegl_plugin>"
+        "-DPLATFORM=${IMAGEGL_PACKAGE_PLATFORM}"
         "-DOUTPUT_ROOT=${CMAKE_BINARY_DIR}/dist"
         "-DPACKAGE_NAME=${IMAGEGL_PACKAGE_NAME}"
         "-DVERSION=${PROJECT_VERSION}"

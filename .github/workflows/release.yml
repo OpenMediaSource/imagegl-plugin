@@ -1,0 +1,145 @@
+# Tag-triggered release: build the Windows x64/ARM64 zip bundles and the Linux
+# x64/ARM64 tarballs, attach them plus SHA256SUMS.txt to a draft GitHub Release.
+#
+# Flow:
+#   1. bump VERSION in project(imagegl-plugin VERSION X.Y.Z) in CMakeLists.txt,
+#   2. commit,
+#   3. tag that commit "vX.Y.Z" and push the tag.
+# The version check fails before building if the tag and CMakeLists disagree.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: 4
+
+jobs:
+  verify-version:
+    name: Tag matches CMake version
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compare tag with project version
+        run: |
+          version=$(
+            sed -nE 's/^[[:space:]]*project\([[:space:]]*imagegl-plugin[[:space:]]+VERSION[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt \
+              | head -n 1
+          )
+          tag="${GITHUB_REF_NAME#v}"
+          echo "version=${version} tag=${tag}"
+          if [ -z "${version}" ]; then
+            echo "::error::could not read project version from CMakeLists.txt"
+            exit 1
+          fi
+          if [ "${version}" != "${tag}" ]; then
+            echo "::error::CMakeLists.txt says ${version} but the tag says ${tag}. Bump the version first, then re-tag."
+            exit 1
+          fi
+
+  windows-package:
+    name: Windows ${{ matrix.arch }} package
+    needs: verify-version
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build and package
+        shell: cmd
+        run: scripts\build_windows.cmd -Arch ${{ matrix.arch }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-win-${{ matrix.arch }}
+          path: build-win-${{ matrix.arch }}/dist/imagegl-plugin-win-${{ matrix.arch }}-*.zip
+          if-no-files-found: error
+
+  linux-package:
+    name: Linux ${{ matrix.bundle_arch }} package
+    needs: verify-version
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            bundle_arch: linux-x64
+          - arch: arm64
+            bundle_arch: linux-arm64
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build and package in Docker
+        run: bash docker/build_linux.sh --arch ${{ matrix.arch }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.bundle_arch }}
+          path: build-${{ matrix.bundle_arch }}/dist/imagegl-plugin-${{ matrix.bundle_arch }}-*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    name: Publish draft release
+    needs: [windows-package, linux-package]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Verify artifacts and checksum
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          expected=(
+            "imagegl-plugin-win-x64-${version}.zip"
+            "imagegl-plugin-win-arm64-${version}.zip"
+            "imagegl-plugin-linux-x64-${version}.tar.gz"
+            "imagegl-plugin-linux-arm64-${version}.tar.gz"
+          )
+          for file in "${expected[@]}"; do
+            if [ ! -f "dist/${file}" ]; then
+              echo "::error::missing release artifact: ${file}"
+              ls -l dist
+              exit 1
+            fi
+          done
+          cd dist
+          sha256sum "${expected[@]}" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      # Draft on purpose: the maintainer adds the human-written highlights
+      # before publishing. Auto notes cover commits since the last tag only.
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "imagegl-plugin ${GITHUB_REF_NAME}" \
+            --generate-notes \
+            --draft \
+            dist/imagegl-plugin-* dist/SHA256SUMS.txt
