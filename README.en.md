@@ -32,9 +32,8 @@ tools/bundle_release_licenses.cmake Copies customer licenses into Release output
 cmake/package.cmake         Standalone bundle assembly (package_imagegl_plugin)
 cmake/licchk_cli/           Builds the host-architecture signing CLI
 utils/                      Logging and performance counters
-docs/license-issuance.md    Internal license issuance runbook (genkey / signing / deployment)
+docs/license.md             License notes (how to obtain / install a license)
 license/licchk_key.inc      Public key block for the license gate
-license/licchk.key.v1.0.0   Signing key, committed; used only by the Release signing step
 license/licchk.key.template Private-key format template (placeholders, not usable)
 third_party/                glfw / glad / licchk / image-plugin-sdk submodules
 ```
@@ -93,7 +92,7 @@ When a submodule was never fetched, CMake fails immediately and prints the comma
 ### Build options
 
 - `IMAGEGL_LICENSE_ENFORCE` (default `ON`): every INVOKE requires a licchk-signed license next to the plugin shared library, or at `$IMAGEGL_LICENSE_FILE`. Setting it to `OFF` compiles the whole check out of the binary, which is what local development builds use.
-- `IMAGEGL_LICENSE_KEY` (default `license/licchk.key.v1.0.0`): private key used by Release builds to sign the bundled license.
+- `IMAGEGL_LICENSE_KEY` (default empty): private key used by Release builds to sign the bundled license. The key is not distributed with this repository; maintainers keep it in the private vault repo (`imagegl-license-office`). Without it (or without the signing CLI) the signing step is skipped and the build still completes, just without a license.
 - `IMAGEGL_LICENSE_EXPIRES` (default empty): set to `YYYY-MM-DD` to sign a `type=term` bundled license with `expires`; leave empty for a perpetual `type=perpetual` license. The local scripts expose this as `scripts\build_windows.cmd -LicenseExpires YYYY-MM-DD` and `bash docker/build_linux.sh --license-expires YYYY-MM-DD`.
 - `IMAGEGL_LICCHK_EXE` (default `out/licchk.exe` on Windows, `out/licchk` elsewhere): signing CLI for the host architecture; it must be compiled against the generated `licchk.h`. The local scripts handle this through `cmake/licchk_cli/`; never point it at a target-architecture binary in a cross build.
 - `IMAGEGL_LICENSE_DIR` (default `license/issued`): Release builds copy `*.lic` from this directory next to the plugin shared library, replacing the bundled license; the signing key itself is never copied into the output.
@@ -169,13 +168,22 @@ End-to-end verification runs through `ivplugin-host` (drives this plugin directl
 
 The plugin embeds only the public key from `license/licchk_key.inc`: it can verify a license but cannot mint one. Every INVOKE requires `imagegl_plugin.lic` next to the plugin shared library, or the file named by `IMAGEGL_LICENSE_FILE` (`src/license_check.cpp`).
 
-Release builds sign the bundled license automatically: the committed key `license/licchk.key.v1.0.0` signs text carrying `product=imagegl-plugin` (plus `licensee`, `version` and `issued` for the build). By default it is `type=perpetual` with no `expires`; setting `IMAGEGL_LICENSE_EXPIRES` (or the scripts' `-LicenseExpires` / `--license-expires`) switches it to `type=term` with `expires=YYYY-MM-DD`. The result is `imagegl_plugin.lic` next to the plugin shared library and the same bytes named `license.lic` in the build tree. The key exists only under a temporary name for the duration of the signing command and is deleted afterwards. The tag release workflow sets the expiry to six months after the build date.
+Release builds sign the bundled license when the maintainer provides a private key: maintainers host the signing key in the private vault repo (`OpenMediaSource/imagegl-license-office`) and point `IMAGEGL_LICENSE_KEY` at it. The signing text carries `product=imagegl-plugin` (plus `licensee`, `version` and `issued` for the build). By default it is `type=perpetual` with no `expires`; setting `IMAGEGL_LICENSE_EXPIRES` (or the scripts' `-LicenseExpires` / `--license-expires`) switches it to `type=term` with `expires=YYYY-MM-DD`. The result is `imagegl_plugin.lic` next to the plugin shared library and the same bytes named `license.lic` in the build tree. The key exists only under a temporary name for the duration of the signing command and is deleted afterwards. The tag release workflow sets the expiry to six months after the build date.
 
-Keeping the key in the repository is what makes a release build self-contained; the trade-off is that anyone able to read the repository can also sign a valid license. The repository stays internal and issuance stays recorded per [`docs/license-issuance.md`](docs/license-issuance.md); if the key leaks, the only remedy is to `genkey` again and re-sign every license in use.
+This repository contains no signing key: without one (or without the signing CLI) the build skips the signing step, states the reason, and produces no license. If a key ever leaks, the only remedy is to `genkey` again and re-sign every license in use (see the vault's runbook).
+
+## License
+
+The code in this repository is released under the **GNU General Public License v3.0**; the full text is in [`COPYING`](COPYING) and copyright belongs to the OpenMediaSource project author. Anyone may use, modify and redistribute it, and derived works must remain GPL-3.0 as well.
+
+Two things stay distinct:
+
+- **Code license ≠ runtime license.** GPL-3.0 governs the source and its derivatives only; the `imagegl_plugin.lic` checked at runtime is issued by the maintainer through the private vault and is not part of the open-source distribution. Building from source with `IMAGEGL_LICENSE_ENFORCE=OFF` produces a self-use build without the license gate.
+- Third-party submodules (glfw / glad / licchk / image-plugin-sdk) keep their original licenses; see `third_party/README.md`.
 
 ## Related documents
 
-- `docs/license-issuance.md` — internal license issuance and key-rotation runbook
+- `docs/license.md` — license notes (how to obtain, install and replace a license)
 - `third_party/README.md` — submodule inventory, pin policy, licchk mechanics
 - SDK `README.md` — contract layers and ABI rules
 - SDK `docs/plugin-contract-design.md` — design reference for the out-of-process contract

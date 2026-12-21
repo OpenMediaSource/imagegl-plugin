@@ -31,7 +31,7 @@ tools/sign_release_license.cmake   Release 构建签发随包许可证
 tools/bundle_release_licenses.cmake Release 构建复制客户许可证
 cmake/package.cmake         独立发布包（package_imagegl_plugin）的组装脚本
 utils/                      日志与性能统计
-docs/license-issuance.md    许可证说明（如何获得/安装许可证）
+docs/license.md             许可证说明（如何获得/安装许可证）
 license/licchk_key.inc      许可校验用的公钥块
 license/licchk.key.template 私钥格式模板（占位符，不可直接使用）
 third_party/                glfw / glad / licchk / image-plugin-sdk 四个子模块
@@ -170,6 +170,15 @@ priority=100
 随包许可证由维护者在私有签发仓库（`OpenMediaSource/imagegl-license-office`）持私钥签发：签一份含 `product=imagegl-plugin` 的正文（`licensee`、`version`、`issued` 随构建写入）。默认 `type=perpetual` 且不带 `expires`；设置 `IMAGEGL_LICENSE_EXPIRES`（或脚本的 `-LicenseExpires` / `--license-expires`）后改为 `type=term` 并写入对应 `expires=YYYY-MM-DD`。许可证产出到插件动态库同目录的 `imagegl_plugin.lic`，同内容再写一份 `license.lic` 留在构建目录。私钥只在签名命令运行期间以临时名存在于构建目录，命令结束即删除。发布工作流会把到期日设为构建日六个月后。
 
 本仓库不含签发私钥：没有私钥（或签名 CLI）时构建会跳过签发步骤并说明原因，不产出许可证。私钥一旦外泄，只能重新 `genkey` 并重签所有在用许可证（见私有签发仓库的手册）。
+
+## 开源协议
+
+本仓库代码以 **GPL-3.0**（GNU General Public License v3.0）开源，全文见根目录 [`COPYING`](COPYING)，版权归属 OpenMediaSource 项目作者。任何人都可以自由使用、修改和再分发，衍生作品同样必须以 GPL-3.0 开源。
+
+两点区分：
+
+- **代码许可 ≠ 运行许可证**。GPL-3.0 只约束源码与衍生品；插件运行时校验的 `imagegl_plugin.lic` 由维护者通过私有签发仓库签发，不随源码开放。从源码自行构建（`IMAGEGL_LICENSE_ENFORCE=OFF`）可编译出无许可门禁的自用版本。
+- 第三方子模块（glfw / glad / licchk / image-plugin-sdk）各自保留其原始许可，见 `third_party/README.md`。
 
 ## 相关文档
 
