@@ -19,6 +19,7 @@ case "$(uname -s)" in
 esac
 
 ARCH="both"
+LICENSE_EXPIRES=""
 NO_USER=0
 
 usage() {
@@ -31,6 +32,7 @@ Build imagegl-plugin Linux release bundles with Docker:
 
 Options:
   --arch amd64|arm64|both   Target architecture (default: both)
+  --license-expires DATE    Sign a term license expiring on YYYY-MM-DD
   --no-user                 Do not pass --user to docker run (Windows /mnt/d)
   -h, --help                Show this help
 
@@ -49,6 +51,15 @@ while [ $# -gt 0 ]; do
       ;;
     --arch=*)
       ARCH="${1#*=}"
+      shift
+      ;;
+    --license-expires)
+      [ $# -ge 2 ] || { echo "missing value for --license-expires" >&2; exit 2; }
+      LICENSE_EXPIRES="$2"
+      shift 2
+      ;;
+    --license-expires=*)
+      LICENSE_EXPIRES="${1#*=}"
       shift
       ;;
     --no-user)
@@ -105,6 +116,9 @@ run_build() {
   local cmd
 
   cmd="cmake -S . -B '$build_dir' -G 'Unix Makefiles' -DCMAKE_BUILD_TYPE=Release '-DIMAGEGL_LICCHK_EXE=/src/out/licchk'"
+  if [ -n "$LICENSE_EXPIRES" ]; then
+    cmd+=" '-DIMAGEGL_LICENSE_EXPIRES=$LICENSE_EXPIRES'"
+  fi
   if [ -n "$toolchain" ]; then
     cmd+=" '-DCMAKE_TOOLCHAIN_FILE=$toolchain'"
   fi

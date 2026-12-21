@@ -103,14 +103,14 @@ cmake --build build-licchk --config Release
 
 ### 5.1 Release 构建自动签发（默认路径）
 
-出包时直接运行 `scripts\build_windows.cmd -Arch x64|arm64|both` 或 `bash docker/build_linux.sh --arch amd64|arm64|both`，脚本会先编译宿主签名 CLI 再构建插件；插件产物的 POST_BUILD 会调用 `tools/sign_release_license.cmake`。直接在已配置的构建目录构建插件也可以（需已有对应 `out/licchk(.exe)`）：
+出包时直接运行 `scripts\build_windows.cmd -Arch x64|arm64|both` 或 `bash docker/build_linux.sh --arch amd64|arm64|both`，脚本会先编译宿主签名 CLI 再构建插件；插件产物的 POST_BUILD 会调用 `tools/sign_release_license.cmake`。要随包附带固定期限许可证，Windows 加 `-LicenseExpires YYYY-MM-DD`，Linux 加 `--license-expires YYYY-MM-DD`（等价于配置 `IMAGEGL_LICENSE_EXPIRES`）；不加则签永久许可。CI 的 tag 发布工作流会自动传入构建日六个月后的到期日。直接在已配置的构建目录构建插件也可以（需已有对应 `out/licchk(.exe)`）：
 
 ```powershell
 cmake --build build-win-x64 --config Release --target imagegl_plugin
 ```
 
-- 输入：`IMAGEGL_LICENSE_KEY`（默认 `license/licchk.key.v1.0.0`）、`IMAGEGL_LICCHK_EXE`（Windows 默认 `out/licchk.exe`，Linux 默认 `out/licchk`，必须是宿主架构 CLI）。
-- 正文：`product=imagegl-plugin`、`licensee=ImageGL Release`、`version=<project VERSION>`、`issued=<构建日期>`、`type=perpetual`；随包许可为永久许可，不带 `expires`。
+- 输入：`IMAGEGL_LICENSE_KEY`（默认 `license/licchk.key.v1.0.0`）、`IMAGEGL_LICCHK_EXE`（Windows 默认 `out/licchk.exe`，Linux 默认 `out/licchk`，必须是宿主架构 CLI）、`IMAGEGL_LICENSE_EXPIRES`（可选，`YYYY-MM-DD`；留空签永久许可，非空签固定期限许可）。
+- 正文：`product=imagegl-plugin`、`licensee=ImageGL Release`、`version=<project VERSION>`、`issued=<构建日期>`；默认 `type=perpetual` 且不带 `expires`，设置 `IMAGEGL_LICENSE_EXPIRES` 后为 `type=term` + `expires=<该日期>`。tag 发布工作流传入构建日六个月后的日期。
 - 产物：插件动态库同目录的 `imagegl_plugin.lic`（插件按这个名字加载），以及同内容的 `license.lic`（构建输出目录内的副本，方便按发布包命名取用）。
 - 私钥只在签名命令执行期间以 `licchk.key` 临时名存在于 `<插件输出目录>/.license-sign`，命令结束即删除。
 - 缺少私钥或缺少 CLI 时该步骤跳过并在构建输出里给出原因，不会产出许可证。

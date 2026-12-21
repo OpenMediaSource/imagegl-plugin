@@ -2,6 +2,7 @@
 setlocal EnableExtensions DisableDelayedExpansion
 
 set "ARCH=both"
+set "LICENSE_EXPIRES="
 for %%I in ("%~dp0..") do set "ROOT=%%~fI"
 goto :parse_args
 
@@ -13,8 +14,9 @@ echo   x64    produce build-win-x64\dist\imagegl-plugin-win-x64-*.zip
 echo   arm64  cross-compile build-win-arm64\dist\imagegl-plugin-win-arm64-*.zip
 echo.
 echo Options:
-echo   -Arch x64^|arm64^|both   Target architecture ^(default: both^)
-echo   -h, --help             Show this help
+echo   -Arch x64^|arm64^|both       Target architecture ^(default: both^)
+echo   -LicenseExpires YYYY-MM-DD  Sign a term license expiring on that date
+echo   -h, --help                 Show this help
 exit /b 0
 
 :usage_error
@@ -24,6 +26,7 @@ exit /b 2
 :parse_args
 if "%~1"=="" goto :args_done
 if /i "%~1"=="-Arch" goto :parse_arch
+if /i "%~1"=="-LicenseExpires" goto :parse_license_expires
 if /i "%~1"=="-h" goto :usage
 if /i "%~1"=="--help" goto :usage
 if "%~1"=="/?" goto :usage
@@ -36,6 +39,16 @@ if "%~2"=="" (
     goto :usage_error
 )
 set "ARCH=%~2"
+shift
+shift
+goto :parse_args
+
+:parse_license_expires
+if "%~2"=="" (
+    echo error: missing value for -LicenseExpires 1>&2
+    goto :usage_error
+)
+set "LICENSE_EXPIRES=%~2"
 shift
 shift
 goto :parse_args
@@ -102,8 +115,10 @@ set "BUILD_DIR_FWD=%BUILD_DIR:\=/%"
 set "LICCHK_SOURCE=%ROOT_FWD%/third_party/licchk/licchk.c"
 set "LICCHK_INCLUDE_DIR=%BUILD_DIR_FWD%/licchk"
 set "LICCHK_OUTPUT_DIR=%ROOT_FWD%/out"
+set "LICENSE_EXPIRES_ARG="
+if defined LICENSE_EXPIRES set "LICENSE_EXPIRES_ARG=-DIMAGEGL_LICENSE_EXPIRES=%LICENSE_EXPIRES%"
 
-call :run_cmake -S "%ROOT%" -B "%BUILD_DIR%" -G "Visual Studio 17 2022" -A "%PLATFORM%" "-DIMAGEGL_LICCHK_EXE=%LICCHK%"
+call :run_cmake -S "%ROOT%" -B "%BUILD_DIR%" -G "Visual Studio 17 2022" -A "%PLATFORM%" "-DIMAGEGL_LICCHK_EXE=%LICCHK%" %LICENSE_EXPIRES_ARG%
 if errorlevel 1 exit /b %ERRORLEVEL%
 
 rem The generated header uses the plugin public key; the signing CLI has to

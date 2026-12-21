@@ -94,6 +94,7 @@ When a submodule was never fetched, CMake fails immediately and prints the comma
 
 - `IMAGEGL_LICENSE_ENFORCE` (default `ON`): every INVOKE requires a licchk-signed license next to the plugin shared library, or at `$IMAGEGL_LICENSE_FILE`. Setting it to `OFF` compiles the whole check out of the binary, which is what local development builds use.
 - `IMAGEGL_LICENSE_KEY` (default `license/licchk.key.v1.0.0`): private key used by Release builds to sign the bundled license.
+- `IMAGEGL_LICENSE_EXPIRES` (default empty): set to `YYYY-MM-DD` to sign a `type=term` bundled license with `expires`; leave empty for a perpetual `type=perpetual` license. The local scripts expose this as `scripts\build_windows.cmd -LicenseExpires YYYY-MM-DD` and `bash docker/build_linux.sh --license-expires YYYY-MM-DD`.
 - `IMAGEGL_LICCHK_EXE` (default `out/licchk.exe` on Windows, `out/licchk` elsewhere): signing CLI for the host architecture; it must be compiled against the generated `licchk.h`. The local scripts handle this through `cmake/licchk_cli/`; never point it at a target-architecture binary in a cross build.
 - `IMAGEGL_LICENSE_DIR` (default `license/issued`): Release builds copy `*.lic` from this directory next to the plugin shared library, replacing the bundled license; the signing key itself is never copied into the output.
 
@@ -130,7 +131,7 @@ The packaging script includes only the shared library, license and manifest exam
 
 ### Automated releases
 
-`.github/workflows/ci.yml` compiles and packages all four targets on push/PR. On a `v*` tag, `.github/workflows/release.yml` first verifies that the tag matches `project(imagegl-plugin VERSION ...)` in `CMakeLists.txt`, then builds the four release bundles in parallel and creates a **draft** GitHub Release with `SHA256SUMS.txt`.
+`.github/workflows/ci.yml` compiles and packages all four targets on push/PR. On a `v*` tag, `.github/workflows/release.yml` first verifies that the tag matches `project(imagegl-plugin VERSION ...)` in `CMakeLists.txt` and computes an expiry six months after the build date, then builds the four release bundles with term licenses in parallel and creates a **draft** GitHub Release with `SHA256SUMS.txt`. The bundled `imagegl_plugin.lic` in release assets is therefore `type=term`, with the expiry written by the workflow at build time.
 
 Both workflows are **compile/package only**: they do not run runtime checks for plugin loading, handshake, GL/operators or licenses. The packaging script's built-in missing-license and forbidden-file gates still run. Windows x64/ARM64 build on `windows-2022` (ARM64 cross-compiled); Linux x64/ARM64 use the Docker image above. A Windows ARM64 plugin can only be loaded by an ARM64 ImageViewer and `ivplugin-host`; an x64-emulated ImageViewer on Windows on ARM uses the `win-x64` bundle.
 
@@ -168,7 +169,7 @@ End-to-end verification runs through `ivplugin-host` (drives this plugin directl
 
 The plugin embeds only the public key from `license/licchk_key.inc`: it can verify a license but cannot mint one. Every INVOKE requires `imagegl_plugin.lic` next to the plugin shared library, or the file named by `IMAGEGL_LICENSE_FILE` (`src/license_check.cpp`).
 
-Release builds sign the bundled license automatically: the committed key `license/licchk.key.v1.0.0` signs text carrying `product=imagegl-plugin`, `type=perpetual` (plus `licensee`, `version` and `issued` for the build, with no `expires`), producing `imagegl_plugin.lic` next to the plugin shared library and the same bytes named `license.lic` in the build tree. The key exists only under a temporary name for the duration of the signing command and is deleted afterwards.
+Release builds sign the bundled license automatically: the committed key `license/licchk.key.v1.0.0` signs text carrying `product=imagegl-plugin` (plus `licensee`, `version` and `issued` for the build). By default it is `type=perpetual` with no `expires`; setting `IMAGEGL_LICENSE_EXPIRES` (or the scripts' `-LicenseExpires` / `--license-expires`) switches it to `type=term` with `expires=YYYY-MM-DD`. The result is `imagegl_plugin.lic` next to the plugin shared library and the same bytes named `license.lic` in the build tree. The key exists only under a temporary name for the duration of the signing command and is deleted afterwards. The tag release workflow sets the expiry to six months after the build date.
 
 Keeping the key in the repository is what makes a release build self-contained; the trade-off is that anyone able to read the repository can also sign a valid license. The repository stays internal and issuance stays recorded per [`docs/license-issuance.md`](docs/license-issuance.md); if the key leaks, the only remedy is to `genkey` again and re-sign every license in use.
 

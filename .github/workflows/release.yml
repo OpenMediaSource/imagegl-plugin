@@ -23,6 +23,8 @@ jobs:
   verify-version:
     name: Tag matches CMake version
     runs-on: ubuntu-22.04
+    outputs:
+      expires: ${{ steps.trial.outputs.expires }}
     steps:
       - uses: actions/checkout@v4
 
@@ -42,6 +44,13 @@ jobs:
             echo "::error::CMakeLists.txt says ${version} but the tag says ${tag}. Bump the version first, then re-tag."
             exit 1
           fi
+
+      - name: Compute six-month trial expiry
+        id: trial
+        run: |
+          expires=$(date -u -d '+6 months' +%F)
+          echo "trial license expires=${expires}"
+          echo "expires=${expires}" >> "$GITHUB_OUTPUT"
 
   windows-package:
     name: Windows ${{ matrix.arch }} package
@@ -64,7 +73,7 @@ jobs:
 
       - name: Build and package
         shell: cmd
-        run: scripts\build_windows.cmd -Arch ${{ matrix.arch }}
+        run: scripts\build_windows.cmd -Arch ${{ matrix.arch }} -LicenseExpires ${{ needs.verify-version.outputs.expires }}
 
       - uses: actions/upload-artifact@v4
         with:
@@ -91,7 +100,7 @@ jobs:
           submodules: recursive
 
       - name: Build and package in Docker
-        run: bash docker/build_linux.sh --arch ${{ matrix.arch }}
+        run: bash docker/build_linux.sh --arch ${{ matrix.arch }} --license-expires ${{ needs.verify-version.outputs.expires }}
 
       - uses: actions/upload-artifact@v4
         with:

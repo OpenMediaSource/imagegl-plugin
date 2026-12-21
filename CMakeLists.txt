@@ -222,6 +222,9 @@ set(IMAGEGL_LICENSE_PRODUCT
 set(IMAGEGL_LICENSE_LICENSEE
     "ImageGL Release"
     CACHE STRING "Licensee recorded in the bundled Release license")
+set(IMAGEGL_LICENSE_EXPIRES
+    ""
+    CACHE STRING "Optional YYYY-MM-DD expiry for a term Release license (empty signs a perpetual license)")
 if(IMAGEGL_LICENSE_ENFORCE)
     add_custom_command(TARGET imagegl_plugin POST_BUILD
         COMMAND ${CMAKE_COMMAND}
@@ -231,6 +234,7 @@ if(IMAGEGL_LICENSE_ENFORCE)
             "-DDEST_DIR=$<TARGET_FILE_DIR:imagegl_plugin>"
             "-DPRODUCT=${IMAGEGL_LICENSE_PRODUCT}"
             "-DLICENSEE=${IMAGEGL_LICENSE_LICENSEE}"
+            "-DEXPIRES=${IMAGEGL_LICENSE_EXPIRES}"
             "-DVERSION=${PROJECT_VERSION}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/sign_release_license.cmake"
         COMMENT "Signing the Release license"

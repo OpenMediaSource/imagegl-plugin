@@ -16,6 +16,8 @@
 #   DEST_DIR     directory of the built plugin (license goes next to the DLL)
 #   PRODUCT      product tag the license must carry
 #   LICENSEE     licensee recorded in the license text
+#   EXPIRES      optional YYYY-MM-DD expiry for a term license; empty or unset
+#                signs a perpetual license (type=perpetual without expires=)
 #   VERSION      plugin version recorded in the license text
 
 if(NOT CFG STREQUAL "Release")
@@ -40,15 +42,26 @@ file(MAKE_DIRECTORY "${_work}")
 configure_file("${KEY_FILE}" "${_work}/licchk.key" COPYONLY)
 
 string(TIMESTAMP _issued "%Y-%m-%d")
-# The bundled license is perpetual: type=perpetual and no expires= field. The
-# type line is mandatory - the plugin rejects a payload without a recognized
-# type instead of assuming one.
+set(_type "perpetual")
+set(_expires "")
+if(DEFINED EXPIRES AND NOT EXPIRES STREQUAL "")
+    if(NOT EXPIRES MATCHES "^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$")
+        message(FATAL_ERROR
+            "release license: EXPIRES must be YYYY-MM-DD, got \"${EXPIRES}\"")
+    endif()
+    set(_type "term")
+    set(_expires "expires=${EXPIRES}\n")
+endif()
+# The type line is mandatory - the plugin rejects a payload without a
+# recognized type instead of assuming one. A term license also carries the
+# signed expiry date; a perpetual license must not.
 file(WRITE "${_work}/imagegl_plugin.lic"
     "product=${PRODUCT}\n"
     "licensee=${LICENSEE}\n"
     "version=${VERSION}\n"
     "issued=${_issued}\n"
-    "type=perpetual\n")
+    "type=${_type}\n"
+    "${_expires}")
 
 execute_process(
     COMMAND "${LICCHK_EXE}" sign imagegl_plugin.lic
