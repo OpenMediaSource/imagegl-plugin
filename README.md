@@ -31,9 +31,8 @@ tools/sign_release_license.cmake   Release 构建签发随包许可证
 tools/bundle_release_licenses.cmake Release 构建复制客户许可证
 cmake/package.cmake         独立发布包（package_imagegl_plugin）的组装脚本
 utils/                      日志与性能统计
-docs/license-issuance.md    内部许可证签发手册（genkey / 签名 / 部署）
+docs/license-issuance.md    许可证说明（如何获得/安装许可证）
 license/licchk_key.inc      许可校验用的公钥块
-license/licchk.key.v1.0.0   签发用私钥（入库，仅供 Release 签名步骤使用）
 license/licchk.key.template 私钥格式模板（占位符，不可直接使用）
 third_party/                glfw / glad / licchk / image-plugin-sdk 四个子模块
 ```
@@ -92,7 +91,7 @@ cmake --build build-win-x64 --config Release --target imagegl_plugin
 ### 构建开关
 
 - `IMAGEGL_LICENSE_ENFORCE`（默认 `ON`）：每次 INVOKE 前要求插件动态库同目录（或 `$IMAGEGL_LICENSE_FILE` 指向处）存在一份 licchk 签名的许可文件。设为 `OFF` 时整个 licchk 校验被编译掉，适合本地开发与调试。
-- `IMAGEGL_LICENSE_KEY`（默认 `license/licchk.key.v1.0.0`）：Release 构建签随包许可证时使用的私钥。
+- `IMAGEGL_LICENSE_KEY`（默认空）：Release 构建签随包许可证时使用的**私钥路径**。私钥不随本仓库分发，维护者将其保存在私有签发仓库（`imagegl-license-office`）；未提供该路径（或签名 CLI 缺失）时跳过签发步骤，构建照常完成但不产出许可证。
 - `IMAGEGL_LICENSE_EXPIRES`（默认空）：填 `YYYY-MM-DD` 时为随包许可证签 `type=term` 并写入 `expires`；留空则签 `type=perpetual` 永久许可。本地脚本对应 `scripts\build_windows.cmd -LicenseExpires YYYY-MM-DD` 和 `bash docker/build_linux.sh --license-expires YYYY-MM-DD`。
 - `IMAGEGL_LICCHK_EXE`（Windows 默认 `out/licchk.exe`，其他平台默认 `out/licchk`）：宿主架构的签名 CLI，必须按当前生成的 `licchk.h` 编译。本地脚本通过 `cmake/licchk_cli/` 自动完成这一步；跨平台构建时不要指向目标架构的二进制。
 - `IMAGEGL_LICENSE_DIR`（默认 `license/issued`）：Release 构建后把该目录下的 `*.lic` 复制到插件动态库同目录，用来覆盖随包许可证；签名用的私钥不会被复制到产物里。
@@ -168,13 +167,13 @@ priority=100
 
 插件内置 `license/licchk_key.inc` 中的公钥：只能验证许可证，不能签发。每次 INVOKE 前会检查插件动态库同目录的 `imagegl_plugin.lic`，或 `IMAGEGL_LICENSE_FILE` 指向的文件（`src/license_check.cpp`）。校验分三步：licchk 验签、`product` 必须等于 `imagegl-plugin`、可选的 `expires=YYYY-MM-DD` 未过期（到期当天仍有效；没有该字段即永久许可；格式非法直接拒绝）。结果按进程缓存，本地日期跨天后重新校验。
 
-Release 构建会自动签发随包许可证：用入库的 `license/licchk.key.v1.0.0` 签一份含 `product=imagegl-plugin` 的正文（`licensee`、`version`、`issued` 随构建写入）。默认 `type=perpetual` 且不带 `expires`；设置 `IMAGEGL_LICENSE_EXPIRES`（或脚本的 `-LicenseExpires` / `--license-expires`）后改为 `type=term` 并写入对应 `expires=YYYY-MM-DD`。许可证产出到插件动态库同目录的 `imagegl_plugin.lic`，同内容再写一份 `license.lic` 留在构建目录。私钥只在签名命令运行期间以临时名存在于构建目录，命令结束即删除。CI 的 tag 发布工作流会把到期日设为构建日六个月后。
+随包许可证由维护者在私有签发仓库（`OpenMediaSource/imagegl-license-office`）持私钥签发：签一份含 `product=imagegl-plugin` 的正文（`licensee`、`version`、`issued` 随构建写入）。默认 `type=perpetual` 且不带 `expires`；设置 `IMAGEGL_LICENSE_EXPIRES`（或脚本的 `-LicenseExpires` / `--license-expires`）后改为 `type=term` 并写入对应 `expires=YYYY-MM-DD`。许可证产出到插件动态库同目录的 `imagegl_plugin.lic`，同内容再写一份 `license.lic` 留在构建目录。私钥只在签名命令运行期间以临时名存在于构建目录，命令结束即删除。发布工作流会把到期日设为构建日六个月后。
 
-私钥入库是为了让发布构建无需额外人工签名步骤；代价是拿到本仓库的人都能签出可用许可证。仓库只对内部开放，签发记录仍按 [`docs/license-issuance.md`](docs/license-issuance.md) 维护；一旦私钥外泄，只能重新 `genkey` 并重签所有在用许可证。
+本仓库不含签发私钥：没有私钥（或签名 CLI）时构建会跳过签发步骤并说明原因，不产出许可证。私钥一旦外泄，只能重新 `genkey` 并重签所有在用许可证（见私有签发仓库的手册）。
 
 ## 相关文档
 
-- `docs/license-issuance.md`：内部许可证签发与密钥轮换手册
+- `docs/license.md`：许可证说明（如何获得、安装与更换许可证）
 - `third_party/README.md`：子模块清单、pin 策略、licchk 机制
 - SDK 仓 `README.md`：契约层次与 ABI 规则
 - SDK 仓 `docs/plugin-contract-design.md`：进程外契约的设计说明

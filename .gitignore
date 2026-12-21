@@ -3,21 +3,17 @@ build-*/
 out/
 *.user
 
-# licchk signing material. The working copy of the private key ('licchk.key',
-# the name the CLI reads from the current directory) and the signed licenses are
-# never committed. third_party/licchk is a submodule and has to stay pristine, so
-# the CLI is built into out/ instead of next to its sources (see
-# third_party/README.md).
+# licchk signing material. The private key is NOT kept in this repository: it
+# lives in the private vault repo OpenMediaSource/imagegl-license-office. Pass
+# its path via IMAGEGL_LICENSE_KEY when signing release builds; the signing CLI
+# reads a working copy named 'licchk.key' from the current directory. Signed
+# licenses and any copy of the private key must never be committed.
+# third_party/licchk is a submodule and has to stay pristine, so the CLI is
+# built into out/ instead of next to its sources (see third_party/README.md).
 licchk.key
 *.lic
-
-# The versioned private key is committed on purpose (repository-managed release
-# signing): license/licchk.key.v1.0.0 must stay trackable, so it is not covered
-# by the 'licchk.key' pattern above.
-!license/licchk.key.v1.0.0
-
-# Local directory for signed licenses copied into Release output.
-license/issued/
+license/licchk.key.*
+.license-sign/
 
 # Release bundles produced by the package_imagegl_plugin target.
 dist/
