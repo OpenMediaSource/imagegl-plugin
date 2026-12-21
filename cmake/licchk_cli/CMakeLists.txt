@@ -35,8 +35,46 @@ configure_file("${LICCHK_SOURCE}" "${CMAKE_CURRENT_BINARY_DIR}/licchk.c" COPYONL
 add_executable(licchk_cli "${CMAKE_CURRENT_BINARY_DIR}/licchk.c")
 target_include_directories(licchk_cli PRIVATE "${LICCHK_INCLUDE_DIR}")
 if(MSVC)
-    target_compile_definitions(licchk_cli PRIVATE __inline__=inline)
+    # Patch the copied source in the build directory (third_party stays
+    # pristine): MSVC does not define __WIN32__, so upstream genkey falls into
+    # the /dev/urandom branch and fails; forcing __WIN32__ selects the weak
+    # srand(time(NULL))/rand() fallback, which must never be used to generate
+    # RSA key material. Replace it with rand_s() (CNG/BCryptGenRandom-backed).
+    target_compile_definitions(licchk_cli PRIVATE __inline__=inline __WIN32__=1 _CRT_RAND_S=1)
     target_compile_options(licchk_cli PRIVATE /w)
+    file(READ "${CMAKE_CURRENT_BINARY_DIR}/licchk.c" licchk_source)
+    string(REPLACE "\r\n" "\n" licchk_source "${licchk_source}")
+    set(licchk_weak_rng [[#ifdef __WIN32__
+    int r;
+    size_t i, j;
+    (void)p_rng;
+    srand(time(NULL));
+    for(i = 0; i < output_len; i += j) {
+        r = rand();
+        j = i + 4 > output_len ? output_len - i : 4;
+        memcpy(&output[i], &r, j);
+    }
+#else]])
+    set(licchk_strong_rng [[#ifdef __WIN32__
+    size_t i, j;
+    (void)p_rng;
+    for(i = 0; i < output_len; i += j) {
+        unsigned int rnd = 0;
+        if(rand_s(&rnd) != 0)
+            return MBEDTLS_ERR_CTR_DRBG_ENTROPY_SOURCE_FAILED;
+        j = i + 4 > output_len ? output_len - i : 4;
+        memcpy(&output[i], &rnd, j);
+    }
+#else]])
+    string(FIND "${licchk_source}" "${licchk_weak_rng}" licchk_weak_pos)
+    if(licchk_weak_pos EQUAL -1)
+        message(FATAL_ERROR
+            "licchk.c: expected RNG block not found; upstream changed, review "
+            "the genkey entropy patch in cmake/licchk_cli/CMakeLists.txt")
+    endif()
+    string(REPLACE "${licchk_weak_rng}" "${licchk_strong_rng}"
+        licchk_source "${licchk_source}")
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/licchk.c" "${licchk_source}")
 else()
     target_compile_options(licchk_cli PRIVATE -w)
 endif()
