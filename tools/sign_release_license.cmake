@@ -1,9 +1,11 @@
 # Sign the license that ships with a Release build.
 #
 # Release artifacts must arrive with a usable license, otherwise the plugin
-# refuses every INVOKE on a clean machine. The private key is repository-managed
-# (license/licchk.key.v1.0.0) so a Release build can produce the license without
-# a separate manual signing step. Outside Release this script does nothing.
+# refuses every INVOKE on a clean machine. The private key is NOT kept in this
+# repository: maintainers host it in the private vault repo
+# (OpenMediaSource/imagegl-license-office) and pass its path via KEY_FILE
+# (IMAGEGL_LICENSE_KEY). Without the key this script does nothing and the
+# build produces an unsigned plugin.
 #
 # The CLI reads 'licchk.key' from its working directory, so the key is copied
 # into a scratch directory under a fixed name, used there, and deleted again -

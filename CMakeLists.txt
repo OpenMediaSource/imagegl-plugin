@@ -201,13 +201,15 @@ endif()
 
 set_target_properties(imagegl_plugin PROPERTIES OUTPUT_NAME "imagegl_plugin")
 
-# Release builds ship a signed license next to the DLL, signed with the key
-# managed in this repository (license/licchk.key.v1.0.0), so a published Release
-# works on a clean machine without a separate signing step. The scratch copy of
-# the key lives only for the duration of the signing command.
+# Release builds ship a signed license next to the DLL. The signing key is NOT
+# in this repository: maintainers host it in the private vault repo
+# (OpenMediaSource/imagegl-license-office) and point IMAGEGL_LICENSE_KEY at it.
+# Without the key the signing step is skipped and the build stays reproducible
+# for everyone else. The scratch copy of the key lives only for the duration of
+# the signing command.
 set(IMAGEGL_LICENSE_KEY
-    "${CMAKE_CURRENT_SOURCE_DIR}/license/licchk.key.v1.0.0"
-    CACHE FILEPATH "Private key that signs the bundled Release license")
+    ""
+    CACHE FILEPATH "Private key that signs the bundled Release license (maintainer-provided)")
 if(WIN32)
     set(_imagegl_licchk_default "${CMAKE_CURRENT_SOURCE_DIR}/out/licchk.exe")
 else()
