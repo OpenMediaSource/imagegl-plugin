@@ -221,7 +221,7 @@ endif()
 
 # Release builds ship a signed license next to the DLL. The signing key is NOT
 # in this repository: maintainers host it in the private vault repo
-# (OpenMediaSource/imagegl-license-office) and point IMAGEGL_LICENSE_KEY at it.
+# (OpenMediaSource/license-officer) and point IMAGEGL_LICENSE_KEY at it.
 # Without the key the signing step is skipped and the build stays reproducible
 # for everyone else. The scratch copy of the key lives only for the duration of
 # the signing command.

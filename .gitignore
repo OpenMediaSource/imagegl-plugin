@@ -4,7 +4,7 @@ out/
 *.user
 
 # licchk signing material. The private key is NOT kept in this repository: it
-# lives in the private vault repo OpenMediaSource/imagegl-license-office. Pass
+# lives in the private vault repo OpenMediaSource/license-officer. Pass
 # its path via IMAGEGL_LICENSE_KEY when signing release builds; the signing CLI
 # reads a working copy named 'licchk.key' from the current directory. Signed
 # licenses and any copy of the private key must never be committed.

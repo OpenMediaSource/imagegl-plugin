@@ -3,7 +3,7 @@
 # Release artifacts must arrive with a usable license, otherwise the plugin
 # refuses every INVOKE on a clean machine. The private key is NOT kept in this
 # repository: maintainers host it in the private vault repo
-# (OpenMediaSource/imagegl-license-office) and pass its path via KEY_FILE
+# (OpenMediaSource/license-officer) and pass its path via KEY_FILE
 # (IMAGEGL_LICENSE_KEY). Without the key this script does nothing and the
 # build produces an unsigned plugin.
 #

@@ -25,4 +25,4 @@ IMAGEGL_LICENSE_FILE=<path>\customer.lic
 
 ## 签发与密钥管理（维护者）
 
-签发私钥、签发手册与客户许可证存档托管在私有仓库 `OpenMediaSource/imagegl-license-office`，永不随本仓库或发布包分发。私钥外泄时须重新 `genkey` 并重签所有在用许可证。
+签发私钥、签发手册与客户许可证存档托管在私有仓库 `OpenMediaSource/license-officer`，永不随本仓库或发布包分发。私钥外泄时须重新 `genkey` 并重签所有在用许可证。
