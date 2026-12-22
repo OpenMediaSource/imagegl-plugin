@@ -1,4 +1,4 @@
-// ImageGL plugin entry point: implements imageplugin/plugin.h (ABI v1, SDK 1.1.0).
+// ImageGL plugin entry point: implements imageplugin/plugin.h (ABI v1, SDK 1.2.0).
 //
 // The host loads this DLL through ivplugin-host. Every INVOKE maps an opcode +
 // fixed C config (imageplugin/configs.h) + buffers to the existing ImageGL C++
@@ -7,6 +7,7 @@
 //   SCALE/RESTORE/DENOISE/DEBLUR/POSTPROCESS/WATERMARK : [0]=input [1]=output
 //   SDR2HDR        : [0]=input  [1]=output (packed RGB10 LE)
 //   HDR2SDR        : [0]=input  [1]=output (RGB24/RGBA8)
+//   QUERY_PERF     : [0]=output (IVP_FORMAT_BYTES, IvpPerfHeader + records)
 
 // imageformat_internal.h is the plugin's own format vocabulary; the SDK's
 // IVP_FORMAT_* constants are matched against it by static_assert below.
@@ -29,7 +30,9 @@
 #include <imagegl/glwatermark.h>
 #include "imageformat_internal.h"
 #include "license_check.h"
+#include "perf_registry.h"
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -46,11 +49,16 @@ namespace
         IVP_PLUGIN_ABI_VERSION,
         IVP_CAP_FORMAT_CONVERT | IVP_CAP_SCALE | IVP_CAP_DENOISE |
             IVP_CAP_RESTORE | IVP_CAP_DEBLUR | IVP_CAP_POSTPROCESS |
-            IVP_CAP_WATERMARK | IVP_CAP_SDR2HDR | IVP_CAP_HDR2SDR,
+            IVP_CAP_WATERMARK | IVP_CAP_SDR2HDR | IVP_CAP_HDR2SDR |
+            IVP_CAP_QUERY_PERF,
         0,
         "imageviewer.gpu",
-        "1.0.0"
+        "1.1.0"
     };
+
+    // Timers live in the plugin on purpose: the host only measures the pipe.
+    // One registry per process, because the sandbox hosts one plugin instance.
+    ImageGL::PerfRegistry g_perf;
 
     void SetError(IvpInvokeResponse* response, const char* text)
     {
@@ -547,25 +555,47 @@ namespace
         (void)instance;
     }
 
-    IvpStatus PluginInvoke(void* instance, const IvpInvokeRequest* request,
+    IvpStatus InvokeQueryPerf(const IvpInvokeRequest* request,
         IvpInvokeResponse* response)
     {
-        (void)instance;
-        if (request == nullptr || response == nullptr ||
-            request->struct_size < sizeof(IvpInvokeRequest))
-            return IVP_STATUS_INVALID_ARGUMENT;
-        if (response->struct_size < sizeof(IvpInvokeResponse))
-            return IVP_STATUS_INVALID_ARGUMENT;
+        IvpQueryPerfConfig config{};
+        if (request->config.data == nullptr ||
+            request->config.kind != IVP_CONFIG_QUERY_PERF ||
+            request->config.size < sizeof(config))
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT,
+                "query perf requires IvpQueryPerfConfig");
+        std::memcpy(&config, request->config.data, sizeof(config));
+        if (config.struct_size < sizeof(config))
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT,
+                "IvpQueryPerfConfig.struct_size is too small");
 
+        if (request->buffer_count < 1 || request->buffers == nullptr)
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT,
+                "query perf requires one output buffer");
+        IvpBuffer out = request->buffers[0];
+        if (out.data == nullptr || out.desc.size == 0)
+            return Fail(response, IVP_STATUS_INVALID_ARGUMENT,
+                "query perf output buffer is empty");
+
+        const size_t written = g_perf.Serialize(out.data,
+            static_cast<size_t>(out.desc.size), config);
+        if (written == 0)
+            return Fail(response, IVP_STATUS_OUT_OF_MEMORY,
+                "performance snapshot does not fit the output buffer");
+
+        // Report what was written, not the capacity: the sandbox forwards this
+        // size and the host reads exactly that many bytes.
+        if (response->buffers != nullptr && response->buffer_count >= 1)
+            response->buffers[0].desc.size = written;
+        return IVP_STATUS_OK;
+    }
+
+    // Everything below the query branch: the license gate has already passed,
+    // so this is where a real operation runs and where the timing goes.
+    IvpStatus DispatchOp(const IvpInvokeRequest* request,
+        IvpInvokeResponse* response)
+    {
         IvpStatus status = IVP_STATUS_UNSUPPORTED;
-        // License gate. Kept at INVOKE rather than create: the SDK has no
-        // "not authorized" status and a failed create only surfaces to the host
-        // as a generic load failure, so refusing here keeps the reason visible
-        // in error_text and lets the app fall back per image instead of
-        // dropping the plugin.
-        if (!ImageGL::LicenseIsValid())
-            return Fail(response, IVP_STATUS_NOT_AVAILABLE,
-                ImageGL::LicenseLastError());
         if (request->opcode != IVP_OP_FORMAT_CONVERT)
         {
             status = RequireTightRows(request, response);
@@ -609,6 +639,49 @@ namespace
         }
 
         response->status = static_cast<uint32_t>(status);
+        return status;
+    }
+
+    IvpStatus PluginInvoke(void* instance, const IvpInvokeRequest* request,
+        IvpInvokeResponse* response)
+    {
+        (void)instance;
+        if (request == nullptr || response == nullptr ||
+            request->struct_size < sizeof(IvpInvokeRequest))
+            return IVP_STATUS_INVALID_ARGUMENT;
+        if (response->struct_size < sizeof(IvpInvokeResponse))
+            return IVP_STATUS_INVALID_ARGUMENT;
+
+        // License gate. Kept at INVOKE rather than create: the SDK has no
+        // "not authorized" status and a failed create only surfaces to the host
+        // as a generic load failure, so refusing here keeps the reason visible
+        // in error_text and lets the app fall back per image instead of
+        // dropping the plugin.
+        if (!ImageGL::LicenseIsValid())
+            return Fail(response, IVP_STATUS_NOT_AVAILABLE,
+                ImageGL::LicenseLastError());
+
+        // The query is not measured and not gated on row layout: its buffer is
+        // an opaque byte blob, not an image.
+        if (request->opcode == IVP_OP_QUERY_PERF)
+        {
+            const IvpStatus status = InvokeQueryPerf(request, response);
+            response->status = static_cast<uint32_t>(status);
+            return status;
+        }
+
+        const uint64_t startUs = g_perf.NowUs();
+        const auto started = std::chrono::steady_clock::now();
+        const IvpStatus status = DispatchOp(request, response);
+        const uint64_t durationUs = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - started).count());
+        // GPU time stays 0 in this build: the stage functions block on their own
+        // readback, so wall clock already covers the GPU, and reporting a
+        // wall-clock number as "GPU" would be a lie. A later build can wire
+        // GlGpuTimer in here and set IVP_PERF_FLAG_GPU_TIMING.
+        g_perf.Record(request->opcode, startUs, durationUs, 0,
+            status == IVP_STATUS_OK);
         return status;
     }
 

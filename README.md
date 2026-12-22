@@ -17,8 +17,17 @@ ImageViewer 的 GPU 加速插件实现。它以**进程外插件**的形式工�
 | `IVP_OP_WATERMARK` | 水印 | `[0]` 输入 `[1]` 输出 |
 | `IVP_OP_SDR2HDR` | SDR → HDR | `[0]` 输入 `[1]` 输出（打包 RGB10 LE） |
 | `IVP_OP_HDR2SDR` | HDR → SDR | `[0]` 输入 `[1]` 输出（RGB24/RGBA8） |
+| `IVP_OP_QUERY_PERF` | 性能快照查询 | `[0]` 输出（`IVP_FORMAT_BYTES`，`IvpPerfHeader` + 记录 + 样本） |
 
-插件在 `IvpPluginInfo` 里声明的能力集与上表一一对应（`IVP_CAP_*` 九项全开）。`IvpPluginInfo.name` 是插件自述名称 `imageviewer.gpu`，版本 `1.0.0`；宿主插件清单的条目 ID 由配置决定（legacy 固定为 `imagegl`，清单示例也沿用该 ID）。
+插件在 `IvpPluginInfo` 里声明的能力集与上表一一对应（`IVP_CAP_*` 十项全开，含 `IVP_CAP_QUERY_PERF`）。`IvpPluginInfo.name` 是插件自述名称 `imageviewer.gpu`，版本 `1.1.0`；宿主插件清单的条目 ID 由配置决定（legacy 固定为 `imagegl`，清单示例也沿用该 ID）。
+
+### 性能快照
+
+宿主不在自己那一侧给插件调用埋点——那样只能量到"排队 + 管道 + 返回"。计时在插件内部完成：`PluginInvoke` 用 `steady_clock` 包住 `DispatchOp`，`src/perf_registry.*` 保存每 op 的 count/failures/last/min/max/total 与最近 512 条样本。宿主发 `IVP_OP_QUERY_PERF` + `IvpQueryPerfConfig`，插件把 `imageplugin/perf.h` 定义的 blob 写进唯一的输出缓冲区（布局见 SDK 的 `perf.h`），查询本身不计时、不参与统计，老宿主不认识这个 opcode 时自然永不发问。
+
+本构建只报墙钟时间：各阶段函数自带回读同步，墙钟已覆盖 GPU，把墙钟当"GPU 时间"上报会是假数据，所以 `gpu_*` 恒为 0 且不置 `IVP_PERF_FLAG_GPU_TIMING`；接入 `GlGpuTimer` 后才会置位。
+
+`IMAGEGL_BUILD_TESTS=ON` 会构建无 GL 上下文的 `imagegl_perf_registry_test`，覆盖聚合、环形溢出、容量截断与 Reset 语义。
 
 ## 目录
 

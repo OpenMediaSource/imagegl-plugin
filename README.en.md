@@ -17,8 +17,17 @@ The plugin implements the contract published by [ImagePluginSDK](https://github.
 | `IVP_OP_WATERMARK` | Watermark | `[0]` in, `[1]` out |
 | `IVP_OP_SDR2HDR` | SDR to HDR | `[0]` in, `[1]` out (packed RGB10 LE) |
 | `IVP_OP_HDR2SDR` | HDR to SDR | `[0]` in, `[1]` out (RGB24/RGBA8) |
+| `IVP_OP_QUERY_PERF` | Performance snapshot | `[0]` out (`IVP_FORMAT_BYTES`, `IvpPerfHeader` + records + samples) |
 
-The capability mask advertised in `IvpPluginInfo` matches this table one-to-one (all nine `IVP_CAP_*` bits). `IvpPluginInfo.name` is the informational plugin name `imageviewer.gpu`, version `1.0.0`; a manifest entry ID is chosen by host configuration (the legacy ID is `imagegl`, which the manifest examples keep).
+The capability mask advertised in `IvpPluginInfo` matches this table one-to-one (all ten `IVP_CAP_*` bits, including `IVP_CAP_QUERY_PERF`). `IvpPluginInfo.name` is the informational plugin name `imageviewer.gpu`, version `1.1.0`; a manifest entry ID is chosen by host configuration (the legacy ID is `imagegl`, which the manifest examples keep).
+
+### Performance snapshots
+
+The host does not instrument plugin calls on its side: that only measures queueing + pipe + return. Timing happens inside the plugin instead - `PluginInvoke` wraps `DispatchOp` with a steady clock and `src/perf_registry.*` keeps per-op count/failures/last/min/max/total plus the newest 512 samples. The host sends `IVP_OP_QUERY_PERF` with an `IvpQueryPerfConfig` and the plugin writes the blob defined by `imageplugin/perf.h` into its single output buffer. The query itself is never timed or counted, and a host that predates the opcode simply never asks.
+
+This build reports wall-clock time only: each stage blocks on its own readback, so a wall-clock figure already covers the GPU, and reporting it as "GPU time" would be false. `gpu_*` therefore stays 0 and `IVP_PERF_FLAG_GPU_TIMING` is never set until `GlGpuTimer` is wired in.
+
+`IMAGEGL_BUILD_TESTS=ON` builds `imagegl_perf_registry_test`, which needs no GL context and covers aggregation, ring overflow, capacity clamping and reset semantics.
 
 ## Layout
 

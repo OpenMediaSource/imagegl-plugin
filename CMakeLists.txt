@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(imagegl-plugin VERSION 1.0.0 LANGUAGES C CXX)
+project(imagegl-plugin VERSION 1.1.0 LANGUAGES C CXX)
 
 # Standalone OpenGL acceleration library (ImageGL), moved out of ImageViewer.
 # glad, GLFW, licchk and image-plugin-sdk are git submodules (see .gitmodules and
@@ -155,9 +155,13 @@ if(IMAGEGL_LICENSE_ENFORCE)
     set(LICCHK_SOURCES src/licchk_bridge.c)
 endif()
 
+# perf_registry.cpp is the plugin-side half of IVP_OP_QUERY_PERF: it times
+# invoke(), keeps the aggregates and serializes snapshots. It is GL-free on
+# purpose so the same file can be unit tested headlessly below.
 add_library(imagegl_plugin SHARED
     src/imagegl_plugin_entry.cpp
     src/license_check.cpp
+    src/perf_registry.cpp
     ${LICCHK_SOURCES})
 target_compile_definitions(imagegl_plugin PRIVATE IVP_PLUGIN_BUILD)
 target_link_libraries(imagegl_plugin PRIVATE ImageGL glad glfw)
@@ -200,6 +204,20 @@ elseif(UNIX)
 endif()
 
 set_target_properties(imagegl_plugin PROPERTIES OUTPUT_NAME "imagegl_plugin")
+
+# --- Headless unit tests ----------------------------------------------------
+# Off by default: CI builds the plugin binary only. The perf registry test needs
+# neither GL nor a context, which is the point of keeping it separate.
+option(IMAGEGL_BUILD_TESTS "Build headless unit tests" OFF)
+if(IMAGEGL_BUILD_TESTS)
+    enable_testing()
+    add_executable(imagegl_perf_registry_test
+        tests/perf_registry_test.cpp
+        src/perf_registry.cpp)
+    target_include_directories(imagegl_perf_registry_test PRIVATE src)
+    target_link_libraries(imagegl_perf_registry_test PRIVATE ImagePluginSdk)
+    add_test(NAME imagegl_perf_registry_test COMMAND imagegl_perf_registry_test)
+endif()
 
 # Release builds ship a signed license next to the DLL. The signing key is NOT
 # in this repository: maintainers host it in the private vault repo
