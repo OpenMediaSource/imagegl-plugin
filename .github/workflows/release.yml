@@ -1,5 +1,6 @@
-# Tag-triggered release: build the Windows x64/ARM64 zip bundles and the Linux
-# x64/ARM64 tarballs, attach them plus SHA256SUMS.txt to a draft GitHub Release.
+# Tag-triggered release: build the macOS arm64/x86_64 and Windows x64/ARM64 zip
+# bundles and the Linux x64/ARM64 tarballs, attach them plus SHA256SUMS.txt to a
+# draft GitHub Release.
 #
 # Flow:
 #   1. bump VERSION in project(imagegl-plugin VERSION X.Y.Z) in CMakeLists.txt,
@@ -108,9 +109,41 @@ jobs:
           path: build-${{ matrix.bundle_arch }}/dist/imagegl-plugin-${{ matrix.bundle_arch }}-*.tar.gz
           if-no-files-found: error
 
+  macos-package:
+    name: macOS ${{ matrix.bundle_arch }} package
+    needs: verify-version
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            bundle_arch: macos-arm64
+          - arch: x86_64
+            bundle_arch: macos-x64
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build and package
+        run: bash scripts/build_macos.sh --arch ${{ matrix.arch }} --license-expires ${{ needs.verify-version.outputs.expires }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.bundle_arch }}
+          path: build-${{ matrix.bundle_arch }}/dist/imagegl-plugin-${{ matrix.bundle_arch }}-*.zip
+          if-no-files-found: error
+
   publish:
     name: Publish draft release
-    needs: [windows-package, linux-package]
+    needs: [windows-package, linux-package, macos-package]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -128,6 +161,8 @@ jobs:
             "imagegl-plugin-win-arm64-${version}.zip"
             "imagegl-plugin-linux-x64-${version}.tar.gz"
             "imagegl-plugin-linux-arm64-${version}.tar.gz"
+            "imagegl-plugin-macos-arm64-${version}.zip"
+            "imagegl-plugin-macos-x64-${version}.zip"
           )
           for file in "${expected[@]}"; do
             if [ ! -f "dist/${file}" ]; then
@@ -137,6 +172,16 @@ jobs:
             fi
           done
           cd dist
+          for file in "${expected[@]}"; do
+            case "${file}" in
+              *.zip)
+                if ! unzip -tqq "${file}"; then
+                  echo "::error::invalid zip archive: ${file}"
+                  exit 1
+                fi
+                ;;
+            esac
+          done
           sha256sum "${expected[@]}" > SHA256SUMS.txt
           cat SHA256SUMS.txt
 

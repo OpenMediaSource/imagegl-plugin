@@ -30,6 +30,16 @@ if(MSVC)
     add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
 endif()
 
+if(APPLE)
+    if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+        set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING
+            "Minimum macOS version for ImageGL plugin builds" FORCE)
+    endif()
+    # OpenGL is deprecated on macOS but still functional; keep build logs
+    # focused on real diagnostics.
+    add_compile_definitions(GL_SILENCE_DEPRECATION)
+endif()
+
 # --- Third-party submodules ---
 # glfw, glad and licchk are git submodules. When they were never fetched the
 # directory exists but is empty, and the failure would surface later as an
@@ -298,6 +308,29 @@ if(WIN32)
         set(IMAGEGL_PACKAGE_ARCH "win-arm64")
     else()
         set(IMAGEGL_PACKAGE_ARCH "win-x64")
+    endif()
+elseif(APPLE)
+    set(IMAGEGL_PACKAGE_PLATFORM "macos")
+    if(CMAKE_OSX_ARCHITECTURES)
+        list(LENGTH CMAKE_OSX_ARCHITECTURES IMAGEGL_OSX_ARCH_COUNT)
+        if(IMAGEGL_OSX_ARCH_COUNT GREATER 1)
+            message(FATAL_ERROR
+                "macOS packaging supports one architecture at a time: build "
+                "arm64 and x86_64 separately instead of "
+                "CMAKE_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}")
+        endif()
+        set(IMAGEGL_OSX_ARCH "${CMAKE_OSX_ARCHITECTURES}")
+    else()
+        set(IMAGEGL_OSX_ARCH "${CMAKE_SYSTEM_PROCESSOR}")
+    endif()
+    string(TOLOWER "${IMAGEGL_OSX_ARCH}" IMAGEGL_OSX_ARCH_LOWER)
+    if(IMAGEGL_OSX_ARCH_LOWER MATCHES "^(arm64|aarch64)$")
+        set(IMAGEGL_PACKAGE_ARCH "macos-arm64")
+    elseif(IMAGEGL_OSX_ARCH_LOWER MATCHES "^(x86_64|amd64)$")
+        set(IMAGEGL_PACKAGE_ARCH "macos-x64")
+    else()
+        message(FATAL_ERROR
+            "Unsupported macOS architecture for packaging: ${IMAGEGL_OSX_ARCH}")
     endif()
 else()
     set(IMAGEGL_PACKAGE_PLATFORM "linux")

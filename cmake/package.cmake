@@ -12,11 +12,12 @@
 # Inputs:
 #   PLUGIN_DLL       built plugin shared library (required)
 #   PLUGIN_FILE_NAME built file name; must match the target platform's loader name
-#   PLATFORM         windows | linux (default: inferred from the host in script mode)
+#   PLATFORM         windows | linux | macos (default: inferred from the host)
 #   VERSION          plugin version, used in the bundle name and README
 #   OUTPUT_ROOT      dist directory (default: <cwd>/dist)
 #   PACKAGE_NAME     bundle folder / archive stem (default imagegl-plugin-<version>)
-#   PACKAGE_FORMAT   zip | gnutar (default: zip for Windows, gnutar otherwise)
+#   PACKAGE_FORMAT   zip | gnutar (default: zip for Windows and macOS, gnutar
+#                    otherwise)
 #   LICENSE_ENFORCE  1 when the build compiles the license gate, so the bundle
 #                    must contain a license
 
@@ -30,6 +31,8 @@ endif()
 if(NOT DEFINED PLATFORM)
     if(WIN32)
         set(PLATFORM "windows")
+    elseif(APPLE)
+        set(PLATFORM "macos")
     else()
         set(PLATFORM "linux")
     endif()
@@ -39,6 +42,9 @@ if(PLATFORM STREQUAL "windows")
     set(SANDBOX_FILE_NAME "ivplugin-host.exe")
 elseif(PLATFORM STREQUAL "linux")
     set(EXPECTED_PLUGIN_NAME "libimagegl_plugin.so")
+    set(SANDBOX_FILE_NAME "ivplugin-host")
+elseif(PLATFORM STREQUAL "macos")
+    set(EXPECTED_PLUGIN_NAME "libimagegl_plugin.dylib")
     set(SANDBOX_FILE_NAME "ivplugin-host")
 else()
     message(FATAL_ERROR "Unsupported PLATFORM: ${PLATFORM}")
@@ -69,10 +75,10 @@ if(NOT DEFINED PACKAGE_NAME)
     set(PACKAGE_NAME "imagegl-plugin-${VERSION}")
 endif()
 if(NOT DEFINED PACKAGE_FORMAT)
-    if(PLATFORM STREQUAL "windows")
-        set(PACKAGE_FORMAT "zip")
-    else()
+    if(PLATFORM STREQUAL "linux")
         set(PACKAGE_FORMAT "gnutar")
+    else()
+        set(PACKAGE_FORMAT "zip")
     endif()
 endif()
 
@@ -98,6 +104,36 @@ file(MAKE_DIRECTORY "${PACKAGE_DIR}/${PLUGIN_SUBDIR}")
 file(COPY "${PLUGIN_DLL}" DESTINATION "${PACKAGE_DIR}/${PLUGIN_SUBDIR}")
 message(STATUS "Packaged plugin: ${PLUGIN_DLL}")
 
+if(PLATFORM STREQUAL "macos")
+    # Ad-hoc signature is enough for the plugin loaded by ImageViewer's own
+    # ad-hoc signed/ad-hoc hardened-runtime host; preserve no stale signature
+    # from the build directory and verify the exact copy that gets archived.
+    find_program(IMAGEGL_CODESIGN_EXECUTABLE codesign)
+    if(NOT IMAGEGL_CODESIGN_EXECUTABLE)
+        message(FATAL_ERROR "codesign was not found; macOS packaging requires Xcode command-line tools")
+    endif()
+    set(PACKAGED_PLUGIN_FILE "${PACKAGE_DIR}/${PACKAGED_PLUGIN_REL}")
+    execute_process(
+        COMMAND "${IMAGEGL_CODESIGN_EXECUTABLE}" --force --sign -
+            "${PACKAGED_PLUGIN_FILE}"
+        RESULT_VARIABLE IMAGEGL_CODESIGN_RESULT
+    )
+    if(NOT IMAGEGL_CODESIGN_RESULT EQUAL 0)
+        message(FATAL_ERROR
+            "Failed to ad-hoc sign packaged plugin: ${PACKAGED_PLUGIN_FILE}")
+    endif()
+    execute_process(
+        COMMAND "${IMAGEGL_CODESIGN_EXECUTABLE}" --verify --strict --verbose=2
+            "${PACKAGED_PLUGIN_FILE}"
+        RESULT_VARIABLE IMAGEGL_CODESIGN_VERIFY_RESULT
+    )
+    if(NOT IMAGEGL_CODESIGN_VERIFY_RESULT EQUAL 0)
+        message(FATAL_ERROR
+            "Ad-hoc signature verification failed: ${PACKAGED_PLUGIN_FILE}")
+    endif()
+    message(STATUS "Ad-hoc signed and verified: ${PACKAGED_PLUGIN_FILE}")
+endif()
+
 # ---- License ----
 # The Release POST_BUILD step signs imagegl_plugin.lic into the plugin
 # directory, so the bundle picks it up from there. license.lic is the same
@@ -119,6 +155,41 @@ else()
     message(STATUS "License gate disabled - packaging without a license file")
 endif()
 
+if(PLATFORM STREQUAL "macos")
+    set(MANIFEST_BASE_NOTE
+        "# Relative paths resolve from the directory containing ImageViewer.app.\n# sandbox= paths resolve from ImageViewer.app/Contents/MacOS.")
+    set(MANIFEST_DISCOVERY_SENTENCE "目标目录的 <ImageViewer.app 所在目录>/plugins/plugins.conf 是否存在决定宿主如何发现插件：")
+    set(MANIFEST_PLUGIN_ROOT "<ImageViewer.app 所在目录>")
+    set(MANIFEST_PATH_BASE "ImageViewer.app 所在目录")
+    set(MANIFEST_UNPACK_HINT "macOS 请只复制 plugins/ 目录，不要把整包解压到 .app 所在目录；legacy 查找不扫描该目录下的子目录。")
+    set(MANIFEST_LAYOUT
+"  ImageViewer 安装目录/
+    ImageViewer.app/
+      Contents/MacOS/ImageViewer
+      Contents/MacOS/ivplugin-host
+    plugins/plugins.conf              <- 仅已有清单或新建清单时出现
+    %PLUGIN_PATH%
+    plugins/imagegl/imagegl_plugin.lic")
+    set(MACOS_PLATFORM_NOTE
+"macOS 注意：插件必须放在 ImageViewer.app 同级的 plugins/ 中，不要放进
+ImageViewer.app/Contents/MacOS（否则会破坏 .app 的签名结构）。发布包中的
+.dylib 已做 ad-hoc 签名并通过 codesign 校验。")
+else()
+    set(MANIFEST_BASE_NOTE "# Relative paths resolve from the ImageViewer executable directory.")
+    set(MANIFEST_DISCOVERY_SENTENCE "目标目录的 <exe>/plugins/plugins.conf 是否存在决定宿主如何发现插件：")
+    set(MANIFEST_PLUGIN_ROOT "<exe>")
+    set(MANIFEST_PATH_BASE "ImageViewer 主程序所在目录")
+    set(MANIFEST_UNPACK_HINT "也可把整个压缩包解压进安装目录；legacy 查找会检查 <exe>/<包目录>/plugins/imagegl/。")
+    set(MANIFEST_LAYOUT
+"  ImageViewer/
+    ImageViewer 主程序
+    %SANDBOX_NAME%              <- ImageViewer 绿色包自带，不要替换
+    plugins/plugins.conf           <- 仅已有清单或新建清单时出现
+    %PLUGIN_PATH%
+    plugins/imagegl/imagegl_plugin.lic")
+    set(MACOS_PLATFORM_NOTE "")
+endif()
+
 # ---- Inactive multi-plugin manifest example ----
 # Never write plugins/plugins.conf: this bundle may be unpacked over an app that
 # already has one. The user merges this section instead of overwriting it.
@@ -126,7 +197,7 @@ set(MANIFEST_EXAMPLE [[
 # ImageViewer multi-plugin manifest snippet for imagegl-plugin.
 # If <ImageViewer>/plugins/plugins.conf already exists, merge this [imagegl]
 # section into it; do not overwrite the existing manifest.
-# Relative paths resolve from the ImageViewer executable directory.
+%MANIFEST_BASE_NOTE%
 [imagegl]
 path=%PLUGIN_PATH%
 priority=100
@@ -145,6 +216,8 @@ priority=100
 # op.sdr2hdr=100
 # op.hdr2sdr=100
 ]])
+string(REPLACE "%MANIFEST_BASE_NOTE%" "${MANIFEST_BASE_NOTE}"
+    MANIFEST_EXAMPLE "${MANIFEST_EXAMPLE}")
 string(REPLACE "%PLUGIN_PATH%" "${PACKAGED_PLUGIN_REL}"
     MANIFEST_EXAMPLE "${MANIFEST_EXAMPLE}")
 string(REPLACE "%SANDBOX_NAME%" "${SANDBOX_FILE_NAME}"
@@ -164,12 +237,11 @@ ImageViewer 的 GPU 加速插件（进程外插件，SDK 1.1.0 / wire v1 / ABI v
 
 安装
 ----
-目标目录的 <exe>/plugins/plugins.conf 是否存在决定宿主如何发现插件：
+%MANIFEST_DISCOVERY_SENTENCE%
 
 1. 没有 plugins/plugins.conf
-   把本包的 plugins/ 目录复制到 ImageViewer 安装目录（与 ImageViewer
-   主程序同级）。也可把整个压缩包解压进安装目录；legacy 查找会检查
-   <exe>/<包目录>/plugins/imagegl/。
+   把本包的 plugins/ 目录复制到 %MANIFEST_PLUGIN_ROOT%（Windows/Linux 为
+   ImageViewer 主程序所在目录）。%MANIFEST_UNPACK_HINT%
 
 2. 已有 plugins/plugins.conf
    宿主只按清单加载，legacy 目录查找不参与。复制 plugins/imagegl/ 下的
@@ -177,8 +249,7 @@ ImageViewer 的 GPU 加速插件（进程外插件，SDK 1.1.0 / wire v1 / ABI v
    现有 plugins/plugins.conf。不要覆盖已有清单；本包不携带生效的
    plugins/plugins.conf。
 
-清单示例（实际路径以 plugins.conf.example 为准；path 相对 ImageViewer
-主程序所在目录）：
+清单示例（实际路径以 plugins.conf.example 为准；path 相对 %MANIFEST_PATH_BASE%）：
 
   [imagegl]
   path=%PLUGIN_PATH%
@@ -186,12 +257,9 @@ ImageViewer 的 GPU 加速插件（进程外插件，SDK 1.1.0 / wire v1 / ABI v
 
 清单布局：
 
-  ImageViewer/
-    ImageViewer 主程序
-    %SANDBOX_NAME%              <- ImageViewer 绿色包自带，不要替换
-    plugins/plugins.conf           <- 仅已有清单或新建清单时出现
-    %PLUGIN_PATH%
-    plugins/imagegl/imagegl_plugin.lic
+%PLATFORM_LAYOUT%
+
+%MACOS_PLATFORM_NOTE%
 
 清单说明
 --------
@@ -224,8 +292,8 @@ IMAGEGL_LICENSE_FILE 指定路径）。缺许可证时调用会退化为 CPU 路
   - 已有 plugins/plugins.conf：确认其中有 [imagegl] 段且 path 指向实际文件。
   - 没有 plugins/plugins.conf：确认插件位于 plugins/imagegl/ 或被环境变量
     指到了正确位置。
-- 日志出现 "ivplugin-host not found"：ImageViewer 目录里缺沙箱宿主，用完整
-  绿色包。
+- 日志出现 "ivplugin-host not found"：ImageViewer 的可执行目录（macOS 为
+  ImageViewer.app/Contents/MacOS）里缺沙箱宿主，用完整绿色包。
 - 日志出现 "exports no ivPluginGetApiV1"：插件与本 ImageViewer
   的 SDK 契约不匹配，换配套版本的包。
 
@@ -236,8 +304,23 @@ string(REPLACE "%PLUGIN_PATH%" "${PACKAGED_PLUGIN_REL}"
     BUNDLE_README "${BUNDLE_README}")
 string(REPLACE "%SANDBOX_NAME%" "${SANDBOX_FILE_NAME}"
     BUNDLE_README "${BUNDLE_README}")
-string(REPLACE "%VERSION%" "${VERSION}" BUNDLE_README "${BUNDLE_README}")
+string(REPLACE "%MANIFEST_DISCOVERY_SENTENCE%"
+    "${MANIFEST_DISCOVERY_SENTENCE}" BUNDLE_README "${BUNDLE_README}")
+string(REPLACE "%MANIFEST_UNPACK_HINT%" "${MANIFEST_UNPACK_HINT}"
+    BUNDLE_README "${BUNDLE_README}")
+string(REPLACE "%MANIFEST_PLUGIN_ROOT%" "${MANIFEST_PLUGIN_ROOT}"
+    BUNDLE_README "${BUNDLE_README}")
+string(REPLACE "%MANIFEST_PATH_BASE%" "${MANIFEST_PATH_BASE}"
+    BUNDLE_README "${BUNDLE_README}")
+string(REPLACE "%PLATFORM_LAYOUT%" "${MANIFEST_LAYOUT}"
+    BUNDLE_README "${BUNDLE_README}")
+string(REPLACE "%MACOS_PLATFORM_NOTE%" "${MACOS_PLATFORM_NOTE}"
+    BUNDLE_README "${BUNDLE_README}")
+# The layout block itself contains %PLUGIN_PATH% and %SANDBOX_NAME%, so resolve
+# those again after inserting it.
 string(REPLACE "%PLUGIN_PATH%" "${PACKAGED_PLUGIN_REL}"
+    BUNDLE_README "${BUNDLE_README}")
+string(REPLACE "%SANDBOX_NAME%" "${SANDBOX_FILE_NAME}"
     BUNDLE_README "${BUNDLE_README}")
 file(WRITE "${PACKAGE_DIR}/README.txt" "${BUNDLE_README}")
 

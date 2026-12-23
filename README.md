@@ -1,6 +1,6 @@
 # ImageGLPlugin
 
-ImageViewer 的 GPU 加速插件实现。它以**进程外插件**的形式工作：宿主在独立沙箱进程中加载平台对应的插件动态库（Windows `imagegl_plugin.dll`，Linux `libimagegl_plugin.so`），完成握手后通过 `ivPluginGetApiV1` 拿到的 C ABI 逐次调用，每次调用携带一个 opcode、一块固定布局的配置和若干图像缓冲区。
+ImageViewer 的 GPU 加速插件实现。它以**进程外插件**的形式工作：宿主在独立沙箱进程中加载平台对应的插件动态库（Windows `imagegl_plugin.dll`，Linux `libimagegl_plugin.so`，macOS `libimagegl_plugin.dylib`），完成握手后通过 `ivPluginGetApiV1` 拿到的 C ABI 逐次调用，每次调用携带一个 opcode、一块固定布局的配置和若干图像缓冲区。
 
 插件实现的是 [ImagePluginSDK](https://github.com/OpenMediaSource/image-plugin-sdk) 定义的契约，不是自己的一套私有接口；本仓库不携带任何契约声明的副本。
 
@@ -52,7 +52,7 @@ third_party/                glfw / glad / licchk / image-plugin-sdk 四个子模
 
 需要 CMake 3.16+、C++17 编译器与 Python 3——着色器字符串表和 licchk 头都在构建期生成，缺 Python 会在生成步骤失败。发布签名还需一个按宿主机架构编译的 `licchk` CLI；下面的本地脚本会从生成头自动编译它。
 
-支持四个目标，包名使用固定架构标签：
+支持六个目标，包名使用固定架构标签：
 
 | 目标 | 架构标签 | 本地入口 | 产物 |
 | --- | --- | --- | --- |
@@ -60,6 +60,8 @@ third_party/                glfw / glad / licchk / image-plugin-sdk 四个子模
 | Windows ARM64 | `win-arm64` | `scripts\build_windows.cmd -Arch arm64` | `build-win-arm64/dist/imagegl-plugin-win-arm64-<version>.zip` |
 | Linux x64 | `linux-x64` | `bash docker/build_linux.sh --arch amd64` | `build-linux-x64/dist/imagegl-plugin-linux-x64-<version>.tar.gz` |
 | Linux ARM64 | `linux-arm64` | `bash docker/build_linux.sh --arch arm64` | `build-linux-arm64/dist/imagegl-plugin-linux-arm64-<version>.tar.gz` |
+| macOS arm64 | `macos-arm64` | `bash scripts/build_macos.sh --arch arm64` | `build-macos-arm64/dist/imagegl-plugin-macos-arm64-<version>.zip` |
+| macOS x86_64 | `macos-x64` | `bash scripts/build_macos.sh --arch x86_64` | `build-macos-x64/dist/imagegl-plugin-macos-x64-<version>.zip` |
 
 Windows（cmd 脚本；需要 Visual Studio 2022，ARM64 需安装对应的 MSVC ARM64 生成工具）：
 
@@ -86,6 +88,19 @@ bash docker/build_linux.sh --arch amd64  # amd64 / arm64 / both
 
 镜像定义在 `docker/Dockerfile.linux`，包含宿主 `gcc` 与 arm64 交叉编译器以及 X11/OpenGL 头。脚本会在容器内生成头、编译宿主 `out/licchk`、构建 Release 并打包；输出在 `build-linux-x64/` 与 `build-linux-arm64/`。
 
+macOS（需要 Xcode 命令行工具、CMake、Make 或 Ninja 和 Python 3；每次只构建一个架构）：
+
+```sh
+git clone https://github.com/OpenMediaSource/imagegl-plugin.git
+cd imagegl-plugin
+git submodule update --init --recursive
+
+bash scripts/build_macos.sh --arch arm64   # arm64 / x86_64 / both
+# 或使用到期许可证：bash scripts/build_macos.sh --arch x86_64 --license-expires 2027-06-30
+```
+
+脚本按 `CMAKE_OSX_ARCHITECTURES=arm64` 或 `x86_64` 分别配置 `build-macos-arm64` / `build-macos-x64`（部署目标默认 macOS 11.0），先构建宿主原生 `out/licchk`，再构建 Release、签发随包许可证并执行 `package_imagegl_plugin`。打包脚本对包内 `.dylib` 执行 ad-hoc `codesign --sign -` 并通过 `codesign --verify --strict` 校验；不产出 universal 二进制，双架构需分别构建两个包。私钥通过环境变量 `IMAGEGL_LICENSE_KEY` 传入（可选），`IMAGEGL_LICENSE_ENFORCE=OFF` 可构建无许可门禁的开发包。
+
 只构建插件库（不自动打包）：
 
 ```sh
@@ -93,7 +108,7 @@ cmake -S . -B build-win-x64 -G "Visual Studio 17 2022" -A x64
 cmake --build build-win-x64 --config Release --target imagegl_plugin
 ```
 
-产物是 `build-win-x64/Release/imagegl_plugin.dll`（Linux 对应 `libimagegl_plugin.so`）；同一份源码还会产出静态库 `ImageGL`（不带插件入口与许可门禁的普通库形态）。
+产物是 `build-win-x64/Release/imagegl_plugin.dll`（Linux 为 `libimagegl_plugin.so`，macOS 为 `libimagegl_plugin.dylib`）；同一份源码还会产出静态库 `ImageGL`（不带插件入口与许可门禁的普通库形态）。
 
 子模块没检出时 CMake 会直接报错并给出修复命令，不会拖到编译阶段才说找不到头文件。四个子模块的来源与 pin 见 `third_party/README.md`。
 
@@ -101,7 +116,7 @@ cmake --build build-win-x64 --config Release --target imagegl_plugin
 
 - `IMAGEGL_LICENSE_ENFORCE`（默认 `ON`）：每次 INVOKE 前要求插件动态库同目录（或 `$IMAGEGL_LICENSE_FILE` 指向处）存在一份 licchk 签名的许可文件。设为 `OFF` 时整个 licchk 校验被编译掉，适合本地开发与调试。
 - `IMAGEGL_LICENSE_KEY`（默认空）：Release 构建签随包许可证时使用的**私钥路径**。私钥不随本仓库分发，维护者将其保存在私有签发仓库（`license-officer`）；未提供该路径（或签名 CLI 缺失）时跳过签发步骤，构建照常完成但不产出许可证。
-- `IMAGEGL_LICENSE_EXPIRES`（默认空）：填 `YYYY-MM-DD` 时为随包许可证签 `type=term` 并写入 `expires`；留空则签 `type=perpetual` 永久许可。本地脚本对应 `scripts\build_windows.cmd -LicenseExpires YYYY-MM-DD` 和 `bash docker/build_linux.sh --license-expires YYYY-MM-DD`。
+- `IMAGEGL_LICENSE_EXPIRES`（默认空）：填 `YYYY-MM-DD` 时为随包许可证签 `type=term` 并写入 `expires`；留空则签 `type=perpetual` 永久许可。本地脚本对应 `scripts\build_windows.cmd -LicenseExpires YYYY-MM-DD`、`bash docker/build_linux.sh --license-expires YYYY-MM-DD` 和 `bash scripts/build_macos.sh --license-expires YYYY-MM-DD`。
 - `IMAGEGL_LICCHK_EXE`（Windows 默认 `out/licchk.exe`，其他平台默认 `out/licchk`）：宿主架构的签名 CLI，必须按当前生成的 `licchk.h` 编译。本地脚本通过 `cmake/licchk_cli/` 自动完成这一步；跨平台构建时不要指向目标架构的二进制。
 - `IMAGEGL_LICENSE_DIR`（默认 `license/issued`）：Release 构建后把该目录下的 `*.lic` 复制到插件动态库同目录，用来覆盖随包许可证；签名用的私钥不会被复制到产物里。
 
@@ -115,9 +130,12 @@ scripts\build_windows.cmd -Arch both
 
 # Linux
 bash docker/build_linux.sh --arch both
+
+# macOS
+bash scripts/build_macos.sh --arch both
 ```
 
-包名固定为 `imagegl-plugin-<架构标签>-<版本>`（Linux 为 `.tar.gz`），内容（Windows 示例）：
+包名固定为 `imagegl-plugin-<架构标签>-<版本>`（Linux 为 `.tar.gz`，Windows 与 macOS 为 `.zip`），内容（Windows 示例）：
 
 ```text
 imagegl-plugin-win-x64-1.0.0/
@@ -128,19 +146,19 @@ imagegl-plugin-win-x64-1.0.0/
   SHA256SUMS.txt        插件、许可证与清单示例的校验和
 ```
 
-Linux 包对应 `plugins/imagegl/libimagegl_plugin.so`，包内 README 的沙箱名与清单示例替换为 `ivplugin-host` 和 `.so` 路径。
+Linux 包对应 `plugins/imagegl/libimagegl_plugin.so`，macOS 包对应 `plugins/imagegl/libimagegl_plugin.dylib`；两者的沙箱名都是 `ivplugin-host`，包内 README 与清单示例也相应替换。
 
 打包脚本只收动态库、许可证与清单示例，并拒绝发布包内出现生效的 `plugins/plugins.conf`：
 
 - `LICENSE_ENFORCE=ON` 且插件旁缺 `imagegl_plugin.lic` 时直接失败——Debug 构建不签发许可，所以出包必须 Release。
 - 私钥、`licchk` CLI、`.lib/.exp/.pdb`、`.obj/.o/.a` 一律不进包，脚本会兜底扫描并在命中时报错。
-- 包名里的架构取自目标平台：Windows x64 统一为 `win-x64`（不是 `win64`），Windows ARM64 为 `win-arm64`，Linux 为 `linux-x64` / `linux-arm64`。脚本会校验实际动态库文件名（`imagegl_plugin.dll` / `libimagegl_plugin.so`）与目标平台匹配。
+- 包名里的架构取自目标平台：Windows x64 统一为 `win-x64`（不是 `win64`），Windows ARM64 为 `win-arm64`，Linux 为 `linux-x64` / `linux-arm64`，macOS 为 `macos-arm64` / `macos-x64`。脚本会校验实际动态库文件名（`imagegl_plugin.dll` / `libimagegl_plugin.so` / `libimagegl_plugin.dylib`）与目标平台匹配。
 
 ### 自动发布
 
-`.github/workflows/ci.yml` 在 push/PR 上编译并打包全部四个目标；`.github/workflows/release.yml` 在推送 `v*` tag 时先校验 tag 与 `CMakeLists.txt` 中 `project(imagegl-plugin VERSION ...)` 一致，并计算发布日六个月后的到期日，再并行构建四个带期限许可证的发布包，附带 `SHA256SUMS.txt` 创建 **Draft** GitHub Release。发布包里的 `imagegl_plugin.lic` 因此是 `type=term`，到期日由工作流在构建时写入。
+`.github/workflows/ci.yml` 在 push/PR 上编译并打包全部六个目标；`.github/workflows/release.yml` 在推送 `v*` tag 时先校验 tag 与 `CMakeLists.txt` 中 `project(imagegl-plugin VERSION ...)` 一致，并计算发布日六个月后的到期日，再并行构建六个带期限许可证的发布包，附带 `SHA256SUMS.txt` 创建 **Draft** GitHub Release。发布包里的 `imagegl_plugin.lic` 因此是 `type=term`，到期日由工作流在构建时写入。
 
-两条流水线都**只做编译/打包**，不运行插件加载、握手、GL/算子或许可证运行时验证；打包脚本自身的缺失许可证与禁止文件门禁仍会执行。Windows x64/ARM64 在 `windows-2022` 上构建（ARM64 交叉编译），Linux x64/ARM64 通过上面的 Docker 镜像构建。Windows ARM64 插件只能由 ARM64 的 ImageViewer 与 `ivplugin-host` 加载；Windows on ARM 上以 x64 模拟运行的 ImageViewer 使用 `win-x64` 包。
+两条流水线都**只做编译/打包**，不运行插件加载、握手、GL/算子或许可证运行时验证；打包脚本自身的缺失许可证与禁止文件门禁仍会执行。Windows x64/ARM64 在 `windows-2022` 上构建（ARM64 交叉编译），Linux x64/ARM64 通过上面的 Docker 镜像构建，macOS arm64/x86_64 在 `macos-15` 上分别以 `CMAKE_OSX_ARCHITECTURES` 交叉编译并做 ad-hoc 签名校验。Windows ARM64 插件只能由 ARM64 的 ImageViewer 与 `ivplugin-host` 加载；Windows on ARM 上以 x64 模拟运行的 ImageViewer 使用 `win-x64` 包。macOS 包按架构匹配 ImageViewer：Apple Silicon 使用 `macos-arm64`，Intel 或 Rosetta 下使用 `macos-x64`（插件加载不跨架构）。
 
 ## 契约与版本对齐
 
@@ -152,8 +170,21 @@ Linux 包对应 `plugins/imagegl/libimagegl_plugin.so`，包内 README 的沙箱
 
 用 `package_imagegl_plugin` 出的包。以下按 Windows 包说明（插件为 `imagegl_plugin.dll`、沙箱为 `ivplugin-host.exe`）；Linux 包把动态库换成 `libimagegl_plugin.so`、沙箱换成 `ivplugin-host`，路径与清单规则相同。目标目录的 `<exe>/plugins/plugins.conf` 是否存在决定宿主如何发现插件：
 
-- **没有 `plugins/plugins.conf`**：把包里的 `plugins/` 复制到 ImageViewer 安装目录（与 ImageViewer 主程序同级）即可，宿主按 legacy 规则在 `<exe>/plugins/imagegl/` 查找并拉起沙箱。整包解压到安装目录下的子目录也能被识别（宿主会检查 `<exe>/<包目录>/plugins/imagegl/`）；也可用 `IMAGEVIEWER_PLUGIN_DIR` 指定插件目录。
+- **没有 `plugins/plugins.conf`**：把包里的 `plugins/` 复制到 ImageViewer 安装目录（与 ImageViewer 主程序同级）即可，宿主按 legacy 规则在 `<exe>/plugins/imagegl/` 查找并拉起沙箱。整包解压到安装目录下的子目录也能被识别（宿主会检查 `<exe>/<包目录>/plugins/imagegl/`）；也可用 `IMAGEVIEWER_PLUGIN_DIR` 指定插件目录。macOS 例外：只把 `plugins/` 复制到 `.app` 所在目录，不要把整包解压到该目录，legacy 不会搜索其下的包目录。
 - **已有 `plugins/plugins.conf`**：宿主只按清单发现，legacy 目录查找不参与。复制 `plugins/imagegl/` 下的插件动态库与 `.lic`，再把包内 `plugins.conf.example` 的 `[imagegl]` 段合并进现有清单；不要用包内文件覆盖已有清单（本包不携带生效的 `plugins/plugins.conf`）。清单的 `path` 相对 ImageViewer 主程序所在目录解析；整包放在子目录时，路径必须包含该子目录，推荐直接复制 `plugins/imagegl/`。
+
+macOS 使用 `.app` 外部布局，插件为 `libimagegl_plugin.dylib`、沙箱为 `ivplugin-host`：
+
+```text
+ImageViewer 安装目录/
+  ImageViewer.app/Contents/MacOS/ImageViewer
+  ImageViewer.app/Contents/MacOS/ivplugin-host
+  plugins/plugins.conf
+  plugins/imagegl/libimagegl_plugin.dylib
+  plugins/imagegl/imagegl_plugin.lic
+```
+
+宿主优先寻找 `.app` 同级的 `plugins/plugins.conf`（`path=` 相对 `.app` 所在目录解析，`sandbox=` 仍相对 `Contents/MacOS`），否则回退到 `.app` 内的 `Contents/MacOS/plugins/plugins.conf`，再回退到 legacy 查找。不要把插件复制进 `.app/Contents/MacOS`：这样既不修改已签名的 app bundle，也与 ImageViewer 绿色包清理规则一致。包内 `.dylib` 已做 ad-hoc 签名并通过 codesign 校验。
 
 清单配置示例（Windows 包内容；其他平台以生成的 `plugins.conf.example` 为准）：
 

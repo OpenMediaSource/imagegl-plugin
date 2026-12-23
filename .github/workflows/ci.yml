@@ -1,4 +1,4 @@
-# Pull-request / push gate: compile and package the four Linux and Windows
+# Pull-request / push gate: compile and package the macOS, Linux and Windows
 # release bundles. This is a packaging build gate only; runtime plugin loading
 # and GPU/operator tests are not run here.
 name: CI
@@ -60,3 +60,28 @@ jobs:
 
       - name: Build and package in Docker
         run: bash docker/build_linux.sh --arch ${{ matrix.arch }}
+
+  macos:
+    name: macOS / ${{ matrix.arch }}
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            bundle_arch: macos-arm64
+          - arch: x86_64
+            bundle_arch: macos-x64
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build and package
+        run: bash scripts/build_macos.sh --arch ${{ matrix.arch }}
